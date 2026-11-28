@@ -30,6 +30,7 @@ struct TaskInfo: Decodable, Sendable, Identifiable, Equatable {
     let title: String
     let status: String // queued | running | waiting_on_user | in_review | …
     let activeAgent: String?
+    let startedAt: Double? // ms since 1970; nil until the first run starts. Used to sort the list.
 
     /// An agent is working on it, or about to, or waiting on me.
     var isActive: Bool { ["queued", "running", "waiting_on_user"].contains(status) }
@@ -43,18 +44,29 @@ struct TaskInfo: Decodable, Sendable, Identifiable, Equatable {
 /// Events from /ws that the Mac app cares about.
 enum ServerEvent: Sendable {
     case taskUpdated(TaskInfo)
+    /// "What the agent is doing right now" ("$ pytest -q", "Editing math.js").
+    /// Sent many times per run; not stored by the server.
+    case taskProgress(taskId: String, text: String)
     case reposChanged
+    /// The server's greeting on every (re)connect. Events sent while we were
+    /// disconnected are gone, so this is the cue to reload the task list.
+    case connected
     case other
 
     static func decode(_ data: Data) -> ServerEvent {
         struct Head: Decodable { let type: String }
         struct Body<T: Decodable>: Decodable { let data: T }
+        struct Progress: Decodable { let taskId: String; let text: String }
         let decoder = JSONDecoder()
         switch (try? decoder.decode(Head.self, from: data))?.type {
         case "task.updated":
             return (try? decoder.decode(Body<TaskInfo>.self, from: data)).map { .taskUpdated($0.data) } ?? .other
+        case "task.progress":
+            return (try? decoder.decode(Body<Progress>.self, from: data)).map { .taskProgress(taskId: $0.data.taskId, text: $0.data.text) } ?? .other
         case "repos.changed":
             return .reposChanged
+        case "hello":
+            return .connected
         default:
             return .other
         }
@@ -76,12 +88,25 @@ struct ServerAPI: Sendable {
     }
 
     func repos() async throws -> [RepoInfo] {
+        try await get("repos")
+    }
+
+    /// GET /tasks/active: every running / queued / waiting task, all repos.
+    func activeTasks() async throws -> [TaskInfo] {
+        try await get("tasks/active")
+    }
+
+    /// An authenticated GET that decodes JSON. `<T: Decodable>` = a generic:
+    /// the caller's return type decides what T is ([RepoInfo], [TaskInfo]…).
+    private func get<T: Decodable>(_ path: String) async throws -> T {
         guard let token else { throw ConfigError("AUTH_TOKEN isn't set in server/.env.") }
-        var request = URLRequest(url: baseURL.appendingPathComponent("repos"), timeoutInterval: 5)
+        var request = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: 5)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ConfigError("The server rejected the token in server/.env.") }
-        return try JSONDecoder().decode([RepoInfo].self, from: data)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 401 { throw ConfigError("The server rejected the token in server/.env.") }
+        guard status == 200 else { throw ConfigError("The server answered \(status.map(String.init) ?? "nothing") for /\(path).") }
+        return try JSONDecoder().decode(T.self, from: data)
     }
 
     /// ws://… version of the base URL, path /ws.

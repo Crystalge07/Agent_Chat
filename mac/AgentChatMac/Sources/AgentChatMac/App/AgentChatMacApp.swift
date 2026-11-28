@@ -24,8 +24,14 @@ struct AgentChatMacApp: App {
             MenuContent(controller: appDelegate.controller, windows: appDelegate.windows)
         } label: {
             // The icon fills in while the server is running.
-            Image(systemName: appDelegate.controller.isRunning ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
-                .accessibilityLabel("AgentChat")
+            // Plus how many agents are working, e.g. "💬 2", so you can see
+            // at a glance without opening anything.
+            let working = appDelegate.controller.activeTasks.count
+            HStack(spacing: 3) {
+                Image(systemName: appDelegate.controller.isRunning ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+                if working > 0 { Text("\(working)") }
+            }
+            .accessibilityLabel(working > 0 ? "AgentChat, \(working) agents working" : "AgentChat")
         }
         .menuBarExtraStyle(.menu)
     }

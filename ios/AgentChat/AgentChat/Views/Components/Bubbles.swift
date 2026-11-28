@@ -115,7 +115,11 @@ struct ResultCard: View {
     var body: some View {
         let meta = message.meta
         VStack(alignment: .leading, spacing: 8) {
-            Text(message.text)
+            // Answers to questions ("summarize this project") come back as
+            // markdown: **bold**, `code`, [links]. Render those instead of
+            // showing raw asterisks. textSelection lets me copy the answer.
+            Text(Self.markdown(message.text))
+                .textSelection(.enabled)
                 .padding(.horizontal, 13)
                 .padding(.top, 8)
 
@@ -155,6 +159,18 @@ struct ResultCard: View {
         .background(Theme.receivedBubble, in: RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous))
         .containerRelativeFrame(.horizontal) { width, _ in width * 0.78 } // up to ~78% wide
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Markdown → AttributedString (a string with styling attached, which
+    /// `Text` can display). `.inlineOnlyPreservingWhitespace` styles bold,
+    /// italics, code and links but keeps line breaks and "- " bullets as
+    /// written; full markdown mode would merge lines into one paragraph.
+    /// Headings ("## Overview") lose their #s and are shown in bold.
+    /// If parsing ever fails, fall back to the plain text.
+    static func markdown(_ text: String) -> AttributedString {
+        let withBoldHeadings = text.replacing(/(?m)^#{1,6}\s+(.+)$/) { "**\($0.1)**" }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: withBoldHeadings, options: options)) ?? AttributedString(text)
     }
 
     private func stepLine(_ text: String, ok: Bool) -> some View {

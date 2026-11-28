@@ -227,6 +227,7 @@ type AgentEvent =
 GET    /repos                          list repos + status + last message
 GET    /repos/:id/messages?before=     paginated chat history
 POST   /repos/:id/messages             { text } → parses @mention, creates/continues task
+GET    /tasks/active                   every running / queued / waiting task, all repos (Mac app "Working now")
 GET    /tasks/:id                      task detail + messages + status
 GET    /tasks/:id/diff                 structured diff: files[], hunks[], lines[] (type, old/new line numbers, text)
 POST   /tasks/:id/reject

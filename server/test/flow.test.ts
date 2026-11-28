@@ -7,7 +7,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { parseMention } from "../src/agents/index.js";
 import { isInside, isSafeCommand } from "../src/agents/permissions.js";
-import { parseResult } from "../src/agents/types.js";
+import { answerText, parseResult } from "../src/agents/types.js";
 import type { RepoConfig } from "../src/config.js";
 import { parseUnifiedDiff } from "../src/git.js";
 import { parseGitHubRemote } from "../src/github.js";
@@ -143,6 +143,34 @@ describe("a task from message to review", () => {
     assert.equal(h.store.getTask(ids[2]!)!.queuePosition, 1);
   });
 
+  it("lists every active task, even several in one repo (GET /tasks/active)", async () => {
+    // The Mac app's "Working now" list starts from this endpoint.
+    const h = makeHarness([repoConfig(makeGitRepo())], undefined, { maxConcurrentRuns: 1 });
+    const releases: Array<() => void> = [];
+    h.agents.claude.script = async function* () {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      yield { type: "done", summary: "Just an answer." };
+    };
+    const ids: string[] = [];
+    for (const text of ["one", "two"]) {
+      const body = (await (await h.app.request("/repos/sandbox/messages", { method: "POST", headers: AUTH, body: JSON.stringify({ text }) })).json()) as { task: { id: string } };
+      ids.push(body.task.id);
+    }
+    await eventually(() => releases.length === 1); // one running, one queued
+
+    const active = (await (await h.app.request("/tasks/active", { headers: AUTH })).json()) as Array<{ id: string; status: string }>;
+    assert.deepEqual(active.map((t) => t.id).sort(), [...ids].sort());
+    assert.deepEqual(active.map((t) => t.status).sort(), ["queued", "running"]);
+
+    // Finished tasks drop off the list.
+    releases.shift()!();
+    await eventually(() => releases.length === 1);
+    releases.shift()!();
+    await eventually(() => ids.every((id) => h.store.getTask(id)?.status === "done"));
+    const after = (await (await h.app.request("/tasks/active", { headers: AUTH })).json()) as unknown[];
+    assert.equal(after.length, 0);
+  });
+
   it("queues a second agent behind a busy one in the same task (handoff)", async () => {
     const h = makeHarness([repoConfig(makeGitRepo())]);
     let release: (() => void) | null = null;
@@ -186,6 +214,15 @@ describe("helpers", () => {
     assert.deepEqual(parseResult(RESULT), { title: "Raise takeoff altitude", summary: "Changed ALTITUDE to 25 so takeoff clears the trees.", tests: "passed" });
     assert.equal(parseResult("**TITLE:** X\n**SUMMARY:** line one\nline two\n**TESTS:** failed").summary, "line one\nline two");
     assert.equal(parseResult("just some text").title, null);
+  });
+
+  it("keeps a chat answer and drops the result block", () => {
+    // A question gets the whole answer, not "what I changed".
+    assert.equal(answerText("AgentChat is an iMessage-style app.\n\n- server/\n- ios/"), "AgentChat is an iMessage-style app.\n\n- server/\n- ios/");
+    // If the agent added the block anyway, only the block goes.
+    assert.equal(answerText("Here's the summary.\n\n---\n**TITLE:** x\n**SUMMARY:** y\n**TESTS:** not_run"), "Here's the summary.");
+    // Only the block: nothing to show (the caller falls back to SUMMARY).
+    assert.equal(answerText("TITLE: x\nSUMMARY: y\nTESTS: not_run"), "");
   });
 
   it("only auto-approves safe commands", () => {

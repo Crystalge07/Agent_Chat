@@ -161,6 +161,11 @@ struct ControlWindowView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    // What it's doing this second ("$ pytest -q"), from the
+                    // live task.progress events. Absent until the first step.
+                    if let step = controller.progress[task.id] {
+                        Text(step).font(Theme.code).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     StatusLine(text: status.text, color: status.color)
                 }
             }

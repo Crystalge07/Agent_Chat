@@ -9,6 +9,13 @@ import { TaskError, type TaskManager } from "../tasks/manager.js";
 export function taskRoutes(store: Store, manager: TaskManager): Hono {
   const routes = new Hono();
 
+  // GET /tasks/active: every task an agent is working on, queued for, or
+  // waiting on me about, across all repos. The Mac app's "Working now" list
+  // starts from this, then follows /ws. (GET /repos only has one task per
+  // repo, so two agents in the same repo would show up as one.)
+  // Declared before /:id, or Hono would treat "active" as a task id.
+  routes.get("/active", (c) => c.json(store.listTasks({ statuses: ["running", "queued", "waiting_on_user"] })));
+
   // GET /tasks/:id: the task, all its messages (progress included, for the
   // Activity log), and whether an agent is working on it right now.
   routes.get("/:id", (c) => {

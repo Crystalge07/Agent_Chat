@@ -8,7 +8,7 @@
 //    Stop Server / Restart Server
 //    ─────────
 //    Working now
-//      Claude · Fix takeoff bug (Hope Drone)        → opens its live window
+//      Claude · Hope Drone · Fix takeoff bug        → opens its live window
 //    ─────────
 //    Connect iPhone…  ·  Server Log  ·  Open Task Windows Automatically
 //    Choose AgentChat Folder…  ·  Quit
@@ -42,7 +42,8 @@ struct MenuContent: View {
             } else {
                 Section("Working now") {
                     ForEach(controller.activeTasks) { task in
-                        Button("\(task.agentName) · \(task.title) (\(controller.repoNames[task.repoId] ?? task.repoId))\(suffix(task))") {
+                        // Agent · repo · task, e.g. "Claude · Sandbox · Add multiply".
+                        Button("\(task.agentName) · \(controller.repoNames[task.repoId] ?? task.repoId) · \(task.title)\(suffix(task))") {
                             if let config = controller.config {
                                 windows.openTask(task, repoName: controller.repoNames[task.repoId], logsDir: config.logsDir)
                             }

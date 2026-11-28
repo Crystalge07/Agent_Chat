@@ -33,6 +33,7 @@ final class ServerController {
     private(set) var configError: String?
     private(set) var activeTasks: [TaskInfo] = [] // running / queued / waiting on me
     private(set) var repoNames: [String: String] = [:] // repo id → "Hope Drone"
+    private(set) var progress: [String: String] = [:] // task id → latest step ("$ pytest -q")
     private(set) var apiError: String?
     private(set) var logLines: [String] = [] // output of the server we started
 
@@ -209,19 +210,19 @@ final class ServerController {
         }
     }
 
-    /// Seeds the task list from /repos (each repo's most important task).
+    /// Loads the full picture: repo names (from /repos) and every active
+    /// task (from /tasks/active). Replaces the list rather than merging, so
+    /// a task that finished while the socket was down doesn't linger.
     /// After that, WebSocket events keep it current.
     func refreshTasks() async {
         guard let api else { return }
         do {
             let repos = try await api.repos()
-            apiError = nil
             repoNames = Dictionary(uniqueKeysWithValues: repos.map { ($0.id, $0.displayName) })
-            for repo in repos {
-                guard let t = repo.statusTask else { continue }
-                let task = TaskInfo(id: t.id, repoId: repo.id, title: t.title, status: t.status, activeAgent: t.activeAgent)
-                if task.isActive, tasksById[task.id] == nil { tasksById[task.id] = task }
-            }
+            let active = try await api.activeTasks()
+            apiError = nil
+            tasksById = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
+            progress = progress.filter { tasksById[$0.key] != nil }
             publishTasks()
         } catch {
             apiError = error.localizedDescription
@@ -232,12 +233,22 @@ final class ServerController {
         switch event {
         case .taskUpdated(let task):
             let previous = tasksById[task.id]
-            if task.isActive { tasksById[task.id] = task } else { tasksById[task.id] = nil }
+            if task.isActive {
+                tasksById[task.id] = task
+            } else {
+                tasksById[task.id] = nil
+                progress[task.id] = nil // finished: its last step is stale now
+            }
             publishTasks()
             // A run just began (new task, follow-up, or Fix conflicts).
             if task.status == "running", previous?.status != "running" { onTaskStarted?(task) }
             if repoNames[task.repoId] == nil { Task { await refreshTasks() } }
-        case .reposChanged:
+        case .taskProgress(let taskId, let text):
+            // Only for tasks we're showing; the first line is enough for a row.
+            if tasksById[taskId] != nil {
+                progress[taskId] = text.split(separator: "\n").first.map(String.init) ?? text
+            }
+        case .reposChanged, .connected:
             Task { await refreshTasks() }
         case .other:
             break
@@ -245,12 +256,18 @@ final class ServerController {
     }
 
     private func publishTasks() {
-        activeTasks = tasksById.values.sorted { $0.id < $1.id }
+        // Oldest run first, so rows don't jump around as new tasks arrive.
+        // Queued tasks (no startedAt yet) go last; ids break ties.
+        activeTasks = tasksById.values.sorted {
+            let a = $0.startedAt ?? .infinity, b = $1.startedAt ?? .infinity
+            return a != b ? a < b : $0.id < $1.id
+        }
     }
 
     private func clearTasks() {
         tasksById = [:]
         activeTasks = []
+        progress = [:]
     }
 
     /// Called when the app quits: don't leave a server we started running.

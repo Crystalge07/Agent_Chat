@@ -48,8 +48,16 @@ export interface AgentAdapter {
  * Appended to every prompt. Asking for a fixed ending format means the
  * server can pull out a PR title and summary the same way for every agent.
  */
+//
+// Not every message is a coding task. "Give me a summary of this project" or
+// "how does auth work?" should get a real answer, like a chat, not a
+// "what I changed" report. So the agent is told: answer questions in full,
+// and only add the block when it actually changed files. The server shows
+// the whole answer when nothing changed (see `answerText` below).
 export const RESULT_FORMAT_INSTRUCTIONS = `
-When you are completely done, end your final message with exactly this block:
+This message comes from a chat app on my phone. If it is a question or conversation (explain, summarize, review, plan, "how does X work"...), answer it directly and completely in your final message, the way you would in a chat. Don't change any files for that, and don't describe your process ("I read the PRD...") instead of answering. The final message is the only thing I will see, so put the full answer there.
+
+If you changed files, end your final message with exactly this block:
 
 TITLE: <short imperative PR title, under 60 chars>
 SUMMARY: <2-4 plain-English sentences: what you changed and why>
@@ -61,6 +69,19 @@ export interface ParsedResult {
   title: string | null;
   summary: string;
   tests: "passed" | "failed" | "not_run" | null;
+}
+
+/**
+ * The agent's final message without the TITLE / SUMMARY / TESTS block:
+ * what's shown when a run changed no files (a question, a summary, a plan).
+ * Everything from the first TITLE: line onward is dropped, since the block
+ * always comes last. Returns "" if the message was only the block.
+ */
+export function answerText(text: string): string {
+  const blockStart = /^\s*\**TITLE\**:/im.exec(text);
+  const body = blockStart ? text.slice(0, blockStart.index) : text;
+  // Drop a trailing "---" separator agents sometimes put before the block.
+  return body.replace(/\n\s*(-{3,}|\*{3,})\s*$/, "").trim();
 }
 
 /** Pulls TITLE / SUMMARY / TESTS out of the agent's final message. */

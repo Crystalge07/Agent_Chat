@@ -16,7 +16,7 @@
 import { existsSync } from "node:fs";
 import type { AgentName, Config, RepoConfig } from "../config.js";
 import { parseMention, type AgentRegistry } from "../agents/index.js";
-import { parseResult, RESULT_FORMAT_INSTRUCTIONS, type AgentQuestion } from "../agents/types.js";
+import { answerText, parseResult, RESULT_FORMAT_INSTRUCTIONS, type AgentQuestion } from "../agents/types.js";
 import type { RepoRegistry } from "../db/repos.js";
 import type { Store, Task, Message, TaskStatus } from "../db/store.js";
 import { OPEN_STATUSES } from "../db/store.js";
@@ -540,10 +540,13 @@ export class TaskManager {
     });
 
     if (diff.files.length === 0) {
-      // Nothing to review (e.g. a question about the code).
+      // Nothing to review (e.g. a question about the code). Show the whole
+      // answer, like a chat reply, not just the SUMMARY line: for "summarize
+      // this project" the answer *is* the point.
+      const answer = answerText(resultText) || parsed.summary || "Done. No files changed.";
       this.setTask(taskId, { status: "done" });
-      this.postResult(task, agent, parsed.summary || resultText.trim() || "Done. No files changed.", { noChanges: true });
-      void this.deps.notifier.send({ kind: "done", taskId, title: `${displayName(agent)} · ${repo.displayName}`, body: parsed.summary.slice(0, 200) });
+      this.postResult(task, agent, answer, { noChanges: true });
+      void this.deps.notifier.send({ kind: "done", taskId, title: `${displayName(agent)} · ${repo.displayName}`, body: answer.slice(0, 200) });
       return;
     }
 
