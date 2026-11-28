@@ -56,6 +56,11 @@ export class PrWatcher {
         if (this.manager.isActive(task.id)) continue; // an agent is mid-change; check next time
         try {
           const pr = await this.github.getPr(ref, task.prNumber!);
+          // getPr can take several seconds (GitHub computing "mergeable").
+          // If an agent started on this task meanwhile, or its status
+          // changed, acting now could rewind or delete the files the agent
+          // is working in. Leave it for the next check.
+          if (this.manager.isActive(task.id) || this.store.getTask(task.id)?.status !== task.status) continue;
           if (pr.merged) await this.manager.completeMerged(task, `PR #${task.prNumber} was merged on GitHub.`);
           else if (pr.state === "closed") await this.manager.completeClosedOnGitHub(task);
           else if (pr.mergeable === "conflicting" && task.status === "in_review") await this.manager.flagConflicted(task, "Conflicts with main");
