@@ -55,7 +55,7 @@ struct ServerLogView: View {
 
     private var emptyText: String {
         if case .running(startedByApp: false) = controller.state {
-            return "This server was started outside the app (e.g. in Terminal), so its output is there."
+            return "This server was started outside the app (e.g. in Terminal), so its output is there. Click Restart in the AgentChat window to run it from the app instead."
         }
         return "Start the server from the menu to see its output here."
     }

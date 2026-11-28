@@ -53,7 +53,7 @@ If another merge later breaks an open PR, the task is flagged "Conflicts with ma
 
 **Mac menu-bar app**
 - A normal app in /Applications: opening it shows a window (and a menu-bar icon that counts working agents)
-- Start / stop / restart the server, and read its log
+- Start / stop / restart the server, and read its log. Stop and Restart also work on a server you started with `npm run dev` in Terminal (Restart hands it over to the app). The app runs the server as a single process without live-reload; use `npm run dev` in Terminal when you're editing server code
 - "Working now": every running task with its agent, repo, task and what it's doing this second, updated live
 - "Connect iPhone…" shows a QR code that fills in the server URL and token on the phone
 - Demo mode (`DEMO_TERMINALS=true`): a real Terminal window per task, streaming the agent's steps
@@ -91,7 +91,7 @@ Check it: `curl -H "Authorization: Bearer $AUTH_TOKEN" http://localhost:3000/rep
 ```bash
 ./mac/build-app.sh        # builds and installs /Applications/AgentChat.app
 ```
-Open it from Spotlight. It starts the server for you and shows the QR code for pairing. Rerun the script after changing the Mac app's code.
+Open it from Spotlight and click **Start Server** (no Terminal needed). It also shows the QR code for pairing. Rerun the script after changing the Mac app's code.
 
 ### 3. iPhone app
 Open `ios/AgentChat/AgentChat.xcodeproj` in Xcode, pick your iPhone, and Run (a free Apple developer account works; reinstall every 7 days). Then scan the QR code from the Mac app with the iPhone Camera, or enter the server URL and token in Settings. Pick the `.local` address in the pairing window: it keeps working when you switch networks.

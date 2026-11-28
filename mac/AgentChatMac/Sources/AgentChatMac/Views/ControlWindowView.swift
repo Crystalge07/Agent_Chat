@@ -98,14 +98,11 @@ struct ControlWindowView: View {
             case .starting, .stopping:
                 ProgressView().controlSize(.small)
                 Text("Please wait…").font(.footnote).foregroundStyle(.secondary)
-            case .running(startedByApp: true):
+            case .running:
+                // Works whoever started it (this app or `npm run dev` in
+                // Terminal): Stop finds the server by its port.
                 Button("Restart") { controller.restart() }.buttonStyle(.pill(.tinted))
                 Button("Stop") { controller.stop() }.buttonStyle(.pill(.destructive))
-            case .running(startedByApp: false):
-                // We didn't start it, so we don't own the process.
-                Text("Started in Terminal. Stop it there with Ctrl+C.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
             Spacer()
             Button("Choose Folder…") { FolderPicker.choose(controller: controller) }

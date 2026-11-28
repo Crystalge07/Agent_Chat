@@ -80,12 +80,10 @@ struct MenuContent: View {
                 .keyboardShortcut("s")
         case .starting, .stopping:
             Button("Please wait…") {}.disabled(true)
-        case .running(startedByApp: true):
+        case .running:
+            // Works whoever started it (this app or Terminal).
             Button("Stop Server") { controller.stop() }
             Button("Restart Server") { controller.restart() }
-        case .running(startedByApp: false):
-            // We didn't start it, so we don't own the process: stop it where it runs.
-            Text("Started in Terminal. Stop it there with Ctrl+C.")
         }
     }
 

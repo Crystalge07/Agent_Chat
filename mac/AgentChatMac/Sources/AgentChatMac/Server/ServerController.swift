@@ -86,16 +86,26 @@ final class ServerController {
 
     // MARK: - Start / stop
 
-    /// Runs `npm run dev` in server/, through a login shell so the same
-    /// Node (e.g. from nvm) and environment as your Terminal are used.
+    /// Starts the server in server/ as ONE process: `node --import tsx …`.
+    ///
+    /// Why not `npm run dev`: that's three processes (npm → tsx watch →
+    /// node), and the watcher restarts the server whenever a file changes.
+    /// Stopping it cleanly from here was unreliable: a leftover watcher could
+    /// keep a server running after "Stop". One process = Stop always stops.
+    /// (For live-reload while coding, use `npm run dev` in Terminal.)
+    ///
+    /// It runs through a login shell so the same Node (e.g. from nvm) and
+    /// PATH as your Terminal are used.
     func start() {
         guard let config, process == nil, !isRunning else { return }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         // -l (login) + -i (interactive) loads ~/.zprofile and ~/.zshrc, where
-        // nvm/Homebrew put `npm` on the PATH. `exec` replaces the shell with npm,
-        // so stopping this process stops npm (and npm passes the signal on).
-        process.arguments = ["-lic", "exec npm run dev"]
+        // nvm/Homebrew put `node` on the PATH. `exec` replaces the shell with
+        // node, so the process we hold IS the server: terminate() reaches it.
+        // `--import tsx` lets node run the TypeScript directly (no build step),
+        // and `--env-file=.env` loads server/.env, same as `npm run dev`.
+        process.arguments = ["-lic", "exec node --import tsx --env-file=.env src/index.ts"]
         process.currentDirectoryURL = config.serverDir
 
         // stdout + stderr into one pipe, shown in the Server Log window.
@@ -115,7 +125,7 @@ final class ServerController {
         }
 
         do {
-            appendLog("$ npm run dev   (in \(config.serverDir.path))\n")
+            appendLog("$ node --import tsx --env-file=.env src/index.ts   (in \(config.serverDir.path))\n")
             try process.run()
             self.process = process
             state = .starting
@@ -124,28 +134,46 @@ final class ServerController {
         }
     }
 
-    /// Stops the server this app started. Agents get stopped by the server's
-    /// own shutdown handler (it receives SIGTERM, like Ctrl+C in Terminal).
+    /// Stops the server, whether this app started it or you did in Terminal
+    /// (`npm run dev`). Agents get stopped by the server's own shutdown
+    /// handler: it receives SIGTERM, the same as Ctrl+C.
     func stop() {
-        guard let process, process.isRunning else { return }
+        guard let config, isRunning || process?.isRunning == true else { return }
         state = .stopping
-        process.terminate() // SIGTERM
-        // If it hasn't exited after 6s, make sure: SIGTERM whatever is still
-        // listening on our port (npm's child, if npm didn't forward the signal).
-        let port = config?.port
+        let port = config.port
+        // Close our own live connection first: the server waits (up to 3s)
+        // for open connections before it exits, and ours is one of them.
+        live?.stop()
+        if let process, process.isRunning {
+            process.terminate() // SIGTERM to our own server
+        } else {
+            appendLog("Stopping the server on port \(port) (started outside the app)…\n")
+            Self.signalServer(onPort: port, serverDir: config.serverDir, SIGTERM)
+        }
+        // Make sure: if it's still up after 8s, force it (SIGKILL); if even
+        // that fails, stop saying "Stopping…" and show what's really there.
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(6))
-            guard let self, self.state == .stopping, let port else { return }
-            self.appendLog("Server didn't stop in time; sending SIGTERM to the process on port \(port).\n")
-            Self.terminateListener(onPort: port)
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, self.state == .stopping else { return }
+            self.appendLog("The server didn't stop in time; forcing it.\n")
+            Self.signalServer(onPort: port, serverDir: config.serverDir, SIGKILL)
+            try? await Task.sleep(for: .seconds(4))
+            if self.state == .stopping, let api = self.api, await api.isHealthy() {
+                self.appendLog("Couldn't stop the server on port \(port).\n")
+                self.state = .running(startedByApp: self.process?.isRunning == true)
+            }
         }
     }
 
+    /// Stop, wait until it's really down, then start again from the app.
+    /// Works for a Terminal-started server too (it comes back app-owned).
     func restart() {
-        guard process != nil else { return }
         Task {
             stop()
-            while process != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            for _ in 0..<100 where state != .stopped { // up to ~20s
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            guard state == .stopped else { return }
             start()
         }
     }
@@ -155,22 +183,47 @@ final class ServerController {
         process = nil
         appendLog("— server exited (code \(code)) —\n")
         state = .stopped
+        live?.stop()
         clearTasks()
     }
 
-    /// `lsof -t` prints just the PIDs listening on the port.
-    private static func terminateListener(onPort port: Int) {
-        let lsof = Process()
-        lsof.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        lsof.arguments = ["-t", "-iTCP:\(port)", "-sTCP:LISTEN"]
-        let out = Pipe()
-        lsof.standardOutput = out
-        try? lsof.run()
-        lsof.waitUntilExit()
-        let pids = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        for pid in pids.split(whereSeparator: \.isNewline).compactMap({ Int32($0) }) {
-            kill(pid, SIGTERM)
+    /// Sends `signal` to the server listening on `port` AND the processes that
+    /// started it, if they're `npm run dev` / `tsx watch` for this server.
+    /// Killing only the listener would leave `tsx watch` alive, and it starts
+    /// a new server the next time a file changes: a "stopped" server that
+    /// comes back by itself.
+    private static func signalServer(onPort port: Int, serverDir: URL, _ signal: Int32) {
+        for pid in run("/usr/sbin/lsof", ["-t", "-iTCP:\(port)", "-sTCP:LISTEN"]).split(whereSeparator: \.isNewline).compactMap({ Int32($0) }) {
+            // The listener itself, then walk up its parents.
+            var chain: [Int32] = [pid]
+            var current = pid
+            for _ in 0..<4 {
+                let parts = run("/bin/ps", ["-o", "ppid=,command=", "-p", "\(current)"]).trimmingCharacters(in: .whitespaces)
+                guard let space = parts.firstIndex(of: " "), let parent = Int32(parts[..<space]), parent > 1 else { break }
+                let command = run("/bin/ps", ["-o", "command=", "-p", "\(parent)"])
+                // Only our own launchers. Never a shell, Terminal, or anything else.
+                let isOurs = (command.contains("tsx") && command.contains(serverDir.path)) || command.hasPrefix("npm run dev") || command.hasPrefix("npm exec")
+                guard isOurs else { break }
+                chain.append(parent)
+                current = parent
+            }
+            // Top-down: the watcher/npm first, so nothing restarts the server
+            // while it shuts down; then the server itself.
+            for target in chain.reversed() { kill(target, signal) }
         }
+    }
+
+    /// Runs a small command and returns what it printed.
+    private static func run(_ tool: String, _ arguments: [String]) -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        process.waitUntilExit()
+        return String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
     }
 
     private func appendLog(_ text: String) {
