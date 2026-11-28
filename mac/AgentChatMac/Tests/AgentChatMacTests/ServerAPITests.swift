@@ -43,9 +43,30 @@ struct MacServerEventTests {
         }
     }
 
+    @Test("decodes task.progress into the task id + latest step")
+    func taskProgress() {
+        let json = #"{"type":"task.progress","data":{"taskId":"t_1","repoId":"r","agent":"claude","text":"$ ls","at":1}}"#
+        guard case .taskProgress(let taskId, let text) = ServerEvent.decode(Data(json.utf8)) else {
+            Issue.record("expected .taskProgress")
+            return
+        }
+        #expect(taskId == "t_1")
+        #expect(text == "$ ls")
+    }
+
+    // The server says "hello" on every (re)connect; that's the app's cue to
+    // reload, because events sent while it was disconnected are gone.
+    @Test("decodes the server's hello as .connected")
+    func hello() {
+        guard case .connected = ServerEvent.decode(Data(#"{"type":"hello","data":{}}"#.utf8)) else {
+            Issue.record("expected .connected")
+            return
+        }
+    }
+
     // `#"..."#` is a raw string: backslashes and quotes inside don't need escaping.
     @Test("events it doesn't care about, and garbage, become .other (never a crash)", arguments: [
-        #"{"type":"task.progress","data":{"taskId":"t_1","repoId":"r","agent":"claude","text":"$ ls","at":1}}"#,
+        #"{"type":"something.new","data":{}}"#,
         #"{"type":"task.updated","data":{"id":"missing-fields"}}"#,
         #"{"no":"type"}"#,
         "not json",
