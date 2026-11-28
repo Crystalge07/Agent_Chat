@@ -54,6 +54,12 @@ describe("failed runs never ship", () => {
     assert.equal(resultToEvent({ subtype: "error_max_turns", is_error: true }, undefined).type, "error");
   });
 
+  it("names the real reason for an error result (from `errors`), e.g. a session that can't be resumed", () => {
+    // The exact shape the SDK returned for a resume of an unknown session.
+    const event = resultToEvent({ subtype: "error_during_execution", is_error: true, result: "", errors: ["No conversation found with session ID: abc"] }, undefined);
+    assert.deepEqual(event, { type: "error", message: "Claude failed: No conversation found with session ID: abc" });
+  });
+
   for (const [name, finalEvent] of [
     ["an error event", { type: "error", message: "Claude failed: Failed to authenticate" }],
     ["no result at all", null],

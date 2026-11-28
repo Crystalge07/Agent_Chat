@@ -205,13 +205,16 @@ async function sandboxFor(cwd: string): Promise<NonNullable<Options["sandbox"]>>
  * made the server commit and open a PR after a run that never started.
  */
 export function resultToEvent(
-  message: { subtype: string; is_error: boolean; result?: string },
+  message: { subtype: string; is_error: boolean; result?: string; errors?: string[] },
   sessionId: string | undefined,
 ): AgentEvent {
   if (message.subtype === "success" && !message.is_error) {
     return { type: "done", summary: message.result ?? "", sessionId };
   }
-  const detail = message.result?.trim() || message.subtype.replace(/_/g, " ");
+  // Error results (subtype "error_during_execution" etc.) have no `result`
+  // text; the real reason is in `errors`, e.g. "No conversation found with
+  // session ID: …". Without it the bubble only said "error during execution".
+  const detail = message.result?.trim() || message.errors?.filter(Boolean).join("; ").trim() || message.subtype.replace(/_/g, " ");
   return { type: "error", message: `Claude failed: ${detail}` };
 }
 
