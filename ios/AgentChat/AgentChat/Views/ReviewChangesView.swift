@@ -140,7 +140,7 @@ struct ReviewChangesView: View {
                 if task.status == .conflicted {
                     bigButton("Fix Conflicts", filled: true) { Task { await model.perform(.fixConflicts, on: taskId); dismiss() } }
                 } else {
-                    bigButton("Merge PR", filled: true) { actions.confirmMerge = taskId }
+                    bigButton("Merge PR", filled: true) { actions.mergeRequested = taskId }
                 }
                 bigButton("Keep Going", filled: false) {
                     dismiss()

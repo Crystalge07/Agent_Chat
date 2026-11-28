@@ -128,7 +128,7 @@ struct TaskDetailView: View {
         let buttons: [(String, Bool, () -> Void)] = switch task.status {
         case .inReview: [
             ("View Diff", false, { actions.reviewing = taskId }),
-            ("Merge", true, { actions.confirmMerge = taskId }),
+            ("Merge", true, { actions.mergeRequested = taskId }),
             ("Reject", false, { actions.confirmReject = taskId }),
         ]
         case .conflicted: [
@@ -165,7 +165,7 @@ struct TaskDetailView: View {
     private func handle(_ action: MessageRow.BubbleAction) {
         switch action {
         case .viewDiff(let id): actions.reviewing = id
-        case .merge(let id): actions.confirmMerge = id
+        case .merge(let id): actions.mergeRequested = id
         case .fixConflicts(let id): Task { await model.perform(.fixConflicts, on: id) }
         case .openTask: break // already here
         case .reply(let text, let taskId): Task { await model.send(text, toTask: taskId) }

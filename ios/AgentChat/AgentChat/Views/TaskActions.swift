@@ -2,7 +2,7 @@
 //  TaskActions.swift
 //  AgentChat
 //
-//  Merge / Reject confirmations and the Review Changes sheet, shared by the
+//  Merge (one tap), Reject (confirmed) and the Review Changes sheet, shared by the
 //  chat view and the task detail view. Written as a ViewModifier so both
 //  screens get identical behavior from one `.taskActions(...)` line.
 //
@@ -12,7 +12,11 @@ import SwiftUI
 /// What the user asked to do; the modifier shows the matching alert/sheet.
 @Observable
 final class TaskActionState {
-    var confirmMerge: String? // task id
+    // Merge is one tap: tapping Merge (card, task screen or Review sheet)
+    // sets this, and the modifier merges right away. No "Are you sure?"
+    // alert: the button already says Merge, and asking twice felt broken.
+    var mergeRequested: String? // task id
+    var merging: Set<String> = [] // task ids with a merge in flight (blocks a double tap)
     var confirmReject: String?
     var reviewing: String? // task id whose diff sheet is open
     var mergeSucceeded = 0 // bumps → success haptic
@@ -25,11 +29,12 @@ struct TaskActionsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Merge this PR?", isPresented: isSet(\.confirmMerge), presenting: state.confirmMerge) { taskId in
-                Button("Merge") { Task { await merge(taskId) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { taskId in
-                Text(mergeMessage(taskId))
+            // `.onChange` runs whenever mergeRequested changes: take the id,
+            // clear the request, and merge.
+            .onChange(of: state.mergeRequested) { _, taskId in
+                guard let taskId else { return }
+                state.mergeRequested = nil
+                Task { await merge(taskId) }
             }
             .alert("Reject these changes?", isPresented: isSet(\.confirmReject), presenting: state.confirmReject) { taskId in
                 Button("Reject", role: .destructive) { Task { await model.perform(.reject, on: taskId) } }
@@ -44,15 +49,15 @@ struct TaskActionsModifier: ViewModifier {
     }
 
     private func merge(_ taskId: String) async {
+        // A second tap while the first merge is still talking to GitHub is
+        // ignored, so one tap = one merge.
+        guard !state.merging.contains(taskId) else { return }
+        state.merging.insert(taskId)
+        defer { state.merging.remove(taskId) }
         if await model.perform(.merge, on: taskId) {
             state.mergeSucceeded += 1
             state.reviewing = nil
         }
-    }
-
-    private func mergeMessage(_ taskId: String) -> String {
-        guard let task = model.tasks[taskId] else { return "" }
-        return "Squash-merges PR #\(task.prNumber ?? 0) into main and cleans up the branch."
     }
 
     /// Bool binding for "is this optional set?" (what .alert(isPresented:) needs).

@@ -22,7 +22,6 @@ import SwiftUI
 struct ControlWindowView: View {
     let controller: ServerController
     let windows: WindowManager
-    @AppStorage(AppSettings.autoOpenTaskWindows) private var autoOpen = true
 
     var body: some View {
         ScrollView {
@@ -198,20 +197,6 @@ struct ControlWindowView: View {
                 settingsRow(icon: "text.alignleft", title: "Server Log", detail: "What the server is printing") {
                     windows.openServerLog(controller: controller)
                 }
-                RowSeparator(inset: 14 + 28 + 10)
-                HStack(spacing: 10) {
-                    rowIcon("macwindow.on.rectangle")
-                    Text("Open a live window when an agent starts")
-                        .font(.subheadline)
-                    Spacer()
-                    Toggle("", isOn: $autoOpen)
-                        .toggleStyle(.switch) // the iOS-style switch, not a checkbox
-                        .tint(Theme.accent) // our blue when on, like the iPhone app
-                        .labelsHidden()
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
             }
         }
     }

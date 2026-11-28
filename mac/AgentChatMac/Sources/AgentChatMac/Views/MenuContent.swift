@@ -10,7 +10,7 @@
 //    Working now
 //      Claude · Hope Drone · Fix takeoff bug        → opens its live window
 //    ─────────
-//    Connect iPhone…  ·  Server Log  ·  Open Task Windows Automatically
+//    Connect iPhone…  ·  Server Log
 //    Choose AgentChat Folder…  ·  Quit
 //
 //  The menu style re-builds this view each time the menu opens, so it always
@@ -23,7 +23,6 @@ import SwiftUI
 struct MenuContent: View {
     let controller: ServerController
     let windows: WindowManager
-    @AppStorage(AppSettings.autoOpenTaskWindows) private var autoOpen = true
 
     var body: some View {
         // Status line (disabled = shown as plain text in a menu).
@@ -58,7 +57,6 @@ struct MenuContent: View {
         Button("Connect iPhone…") { windows.openPairing(config: controller.config) }
             .disabled(controller.config?.authToken == nil)
         Button("Server Log") { windows.openServerLog(controller: controller) }
-        Toggle("Open Task Windows Automatically", isOn: $autoOpen)
 
         Divider()
 
@@ -112,8 +110,4 @@ struct MenuContent: View {
     private func chooseFolder() {
         FolderPicker.choose(controller: controller)
     }
-}
-
-enum AppSettings {
-    static let autoOpenTaskWindows = "autoOpenTaskWindows"
 }

@@ -75,6 +75,7 @@ export class TaskManager {
   private readonly globalQueue: RunRequest[] = [];
   private readonly taskQueues = new Map<string, RunRequest[]>(); // per-task waiting line
   private readonly active = new Map<string, ActiveRun>(); // taskId → running run
+  private readonly merging = new Map<string, Promise<Task>>(); // taskId → merge in progress
   // Questions waiting for my reply, oldest first: taskId → functions that
   // hand a reply to the agent. A list, not one slot: Claude can ask two
   // things at once (e.g. two subagents both need a permission), and with a
@@ -171,9 +172,23 @@ export class TaskManager {
     return ids.size;
   }
 
-  /** POST /tasks/:id/merge: re-check mergeable, squash-merge, clean up (PRD 4.7). */
+  /**
+   * POST /tasks/:id/merge: re-check mergeable, squash-merge, clean up (PRD 4.7).
+   * A second request for the same task while the first is still talking to
+   * GitHub gets the first one's result instead of merging again.
+   */
   async merge(taskId: string): Promise<Task> {
+    const inFlight = this.merging.get(taskId);
+    if (inFlight) return inFlight;
+    const attempt = this.mergeOnce(taskId).finally(() => this.merging.delete(taskId));
+    this.merging.set(taskId, attempt);
+    return attempt;
+  }
+
+  private async mergeOnce(taskId: string): Promise<Task> {
     const task = this.task(taskId);
+    // Already done (e.g. a late duplicate tap): nothing to merge, no new message.
+    if (task.status === "merged") return task;
     const repo = this.repo(task.repoId);
     if (this.active.has(taskId)) throw new TaskError(409, "An agent is still working on this task.");
     if (!task.prNumber) {
@@ -574,8 +589,12 @@ export class TaskManager {
     const rebase = await gitOps.rebaseOntoDefault(cwd, repo.defaultBranch, { leaveConflicts: false });
     if (rebase.ok) task = this.setTask(taskId, { baseSha: rebase.baseSha });
 
-    // 5) Push + open (or update) the PR.
+    // 5) Push + open (or update) the PR. Pushing and the GitHub call take a
+    //    few seconds; say so live, so the chat shows "Opening a pull
+    //    request…" under the typing dots instead of looking stuck with no
+    //    Merge button. The result card (View Diff | Merge) follows right after.
     checkpoint();
+    if (this.deps.github) this.recordProgress(task, agent, task.prNumber ? "Updating the pull request…" : "Opening a pull request…", undefined, false);
     task = await this.publishPr(task, repo, parsed.summary, diff.files.map((f) => f.path), parsed.tests, checkpoint);
     checkpoint();
 
@@ -787,6 +806,11 @@ export class TaskManager {
 
   /** Marks merged + cleans up. Used by Merge and by the PR watcher. */
   async completeMerged(task: Task, note: string): Promise<Task> {
+    // Only the first caller finishes the merge. The Merge tap, a second tap,
+    // and the PR watcher can all notice "merged" around the same moment;
+    // without this, the chat got "Already merged" *and* "Merged PR #6".
+    const current = this.task(task.id);
+    if (current.status === "merged") return current;
     const repo = this.repo(task.repoId);
     await gitOps.removeWorktree(repo.path, task.worktreePath, task.branch);
     this.setTask(task.id, { status: "merged", queuePosition: null, worktreePath: null });

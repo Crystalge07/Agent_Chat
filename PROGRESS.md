@@ -26,6 +26,11 @@ M0–M7 built (2026-11-28), plus the Mac menu-bar app and add-repos-from-the-app
   - Tests: 68 server tests pass (new: security, taskflow with a fake GitHub + real bare remote). iOS simulator build succeeds. Sandbox verified with one real Claude run: an approved write outside the worktree was blocked.
   - Needs you: in server/.env set WORKTREES_DIR=~/agentchat-worktrees (or delete the line), HOST=<Tailscale IP>, a real NTFY_TOPIC, and remove the stray token line. Existing tasks keep their old worktree paths.
   - Still open (can't be fixed in code here): Cursor/Codex can't forward permission questions (their CLIs reject instead); the widget extension target must be added in Xcode; "tests passing" is still the agent's own report.
+- **2026-11-28 · One-tap Merge, PR step shown, no extra Mac windows**
+  - Merge is one tap everywhere (result card, task screen, Review sheet): no second "Merge this PR?" alert. A double tap is ignored in the app, and the server runs one merge per task at a time (a second request gets the first one's result; `completeMerged` only posts once), so the chat can't show "Already merged" + "Merged PR #N" any more.
+  - After the agent finishes, the chat shows "Opening a pull request…" (live step) while the server pushes and opens the PR, then the result card with View Diff | Merge.
+  - Mac app: task log windows no longer open by themselves (the Terminal window from DEMO_TERMINALS already shows each run); click a task in Working now to open one. The toggle is gone.
+  - Tests: 75 server tests pass (new: double merge, "Opening a pull request…"). Mac + iOS builds clean.
 - **2026-11-28 · Chat answers + live "Working now"**
   - Questions get real answers: the prompt now tells agents to answer questions/summaries/explanations in full and only add the TITLE/SUMMARY/TESTS block when they changed files; when nothing changed, the server shows the whole final message (block stripped, `answerText`) instead of just SUMMARY. iOS renders markdown (bold, code, links, headings) in result bubbles and lets you select the text.
   - Mac app: new `GET /tasks/active` (all active tasks, even several in one repo) seeds the list; it reloads on every WebSocket (re)connect; rows show agent, repo, task and the live step (`task.progress`); oldest first; the menu-bar icon shows how many agents are working.

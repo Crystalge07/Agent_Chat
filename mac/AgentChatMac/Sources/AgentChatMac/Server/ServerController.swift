@@ -39,8 +39,6 @@ final class ServerController {
 
     var isRunning: Bool { if case .running = state { true } else { false } }
 
-    /// Called when a task starts running, so the app can open its window.
-    @ObservationIgnored var onTaskStarted: ((TaskInfo) -> Void)?
 
     // MARK: Plumbing
 
@@ -232,7 +230,6 @@ final class ServerController {
     private func handle(_ event: ServerEvent) {
         switch event {
         case .taskUpdated(let task):
-            let previous = tasksById[task.id]
             if task.isActive {
                 tasksById[task.id] = task
             } else {
@@ -241,7 +238,6 @@ final class ServerController {
             }
             publishTasks()
             // A run just began (new task, follow-up, or Fix conflicts).
-            if task.status == "running", previous?.status != "running" { onTaskStarted?(task) }
             if repoNames[task.repoId] == nil { Task { await refreshTasks() } }
         case .taskProgress(let taskId, let text):
             // Only for tasks we're showing; the first line is enough for a row.

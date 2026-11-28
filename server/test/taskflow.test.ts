@@ -13,6 +13,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import type { AgentEvent, RunOptions } from "../src/agents/types.js";
 import type { Config } from "../src/config.js";
+import { bus } from "../src/events.js";
 import type { PrState, PullRequestApi, RepoRef } from "../src/github.js";
 import { PrWatcher } from "../src/tasks/prWatcher.js";
 import { AUTH, eventually, makeGitRepo, makeHarness } from "./harness.js";
@@ -111,6 +112,40 @@ describe("PR path with GitHub", () => {
     assert.deepEqual(gh.merges, [{ number: 1, sha: pushed }]);
     assert.equal(h.store.getTask(id)!.status, "merged");
     assert.equal(existsSync(task.worktreePath!), false, "worktree cleaned up");
+  });
+
+  it("two Merge taps at once merge once and say 'merged' once", async () => {
+    // A double tap (or a tap while the PR watcher notices the merge) used to
+    // post "Already merged on GitHub." and "Merged PR #1" for one task.
+    const { h, gh } = setup();
+    h.agents.claude.script = editAltitude(20);
+    const id = await start(h);
+    await eventually(() => h.store.getTask(id)!.status === "in_review");
+
+    const [a, b] = await Promise.all([post(h, `/tasks/${id}/merge`), post(h, `/tasks/${id}/merge`)]);
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    // A late third tap, after it's done, is harmless too.
+    assert.equal((await post(h, `/tasks/${id}/merge`)).status, 200);
+
+    assert.equal(gh.merges.length, 1);
+    const notes = h.store.listTaskMessages(id).filter((m) => m.kind === "system" && /merged/i.test(m.text));
+    assert.deepEqual(notes.map((m) => m.text), ["Merged PR #1 into main."]);
+  });
+
+  it("says 'Opening a pull request…' live while the PR is being opened", async () => {
+    // So the chat doesn't look stuck between the agent's last step and the
+    // result card with View Diff | Merge.
+    const { h } = setup();
+    const steps: string[] = [];
+    const unsubscribe = bus.subscribe((event) => {
+      if (event.type === "task.progress") steps.push(event.data.text);
+    });
+    h.agents.claude.script = editAltitude(20);
+    const id = await start(h);
+    await eventually(() => h.store.getTask(id)!.status === "in_review");
+    unsubscribe();
+    assert.ok(steps.includes("Opening a pull request…"), `steps were: ${steps.join(" | ")}`);
   });
 
   it("refuses to merge a task that isn't ready for review", async () => {

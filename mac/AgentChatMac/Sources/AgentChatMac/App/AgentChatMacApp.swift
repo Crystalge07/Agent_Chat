@@ -52,14 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // something even if the menu-bar icon is hidden (e.g. by the notch).
         windows.openMain(controller: controller)
 
-        // When an agent starts a run, pop its live window (the native version
-        // of the server's DEMO_TERMINALS Terminal windows). Can be turned off
-        // in the menu.
-        controller.onTaskStarted = { [weak self] task in
-            guard let self, UserDefaults.standard.object(forKey: AppSettings.autoOpenTaskWindows) as? Bool ?? true,
-                  let config = self.controller.config else { return }
-            self.windows.openTask(task, repoName: self.controller.repoNames[task.repoId], logsDir: config.logsDir)
-        }
+        // Task windows no longer pop open on their own: the server's
+        // Terminal window (DEMO_TERMINALS) already shows each run, and a
+        // second window with the same chat was clutter. Click a task in
+        // "Working now" to open its log window if you want it.
     }
 
     func applicationWillTerminate(_ notification: Notification) {

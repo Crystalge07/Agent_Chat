@@ -173,7 +173,7 @@ struct ChatView: View {
     private func handle(_ action: MessageRow.BubbleAction) {
         switch action {
         case .viewDiff(let id): actions.reviewing = id
-        case .merge(let id): actions.confirmMerge = id
+        case .merge(let id): actions.mergeRequested = id
         case .fixConflicts(let id): Task { await model.perform(.fixConflicts, on: id) }
         case .openTask(let id): model.path.append(AppModel.Route.task(id))
         case .reply(let text, let taskId): Task { await model.send(text, toTask: taskId) }
