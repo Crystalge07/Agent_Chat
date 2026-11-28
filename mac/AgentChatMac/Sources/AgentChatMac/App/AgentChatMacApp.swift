@@ -42,6 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // package has no Info.plist, so we do it in code.)
         NSApp.setActivationPolicy(.accessory)
 
+        // Show the main window on launch, so opening the app always shows
+        // something even if the menu-bar icon is hidden (e.g. by the notch).
+        windows.openMain(controller: controller)
+
         // When an agent starts a run, pop its live window (the native version
         // of the server's DEMO_TERMINALS Terminal windows). Can be turned off
         // in the menu.
@@ -54,6 +58,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         controller.shutdown()
+    }
+
+    // Opening the app again (Spotlight, double-click) while it's already
+    // running lands here instead of starting a second copy: bring the
+    // window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        windows.openMain(controller: controller)
+        return true
     }
 
     // Closing the last window must not quit a menu-bar app.

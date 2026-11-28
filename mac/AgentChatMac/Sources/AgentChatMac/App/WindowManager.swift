@@ -40,6 +40,11 @@ final class WindowManager: NSObject, NSWindowDelegate {
         bringForward(window)
     }
 
+    /// The main control window (status, start/stop, tasks, pairing).
+    func openMain(controller: ServerController) {
+        openSingleton("main", title: "AgentChat", size: NSSize(width: 460, height: 400), content: ControlWindowView(controller: controller, windows: self))
+    }
+
     func openPairing(config: ServerConfig?) {
         openSingleton("pair", title: "Connect iPhone", size: NSSize(width: 500, height: 520), content: PairingView(config: config))
     }

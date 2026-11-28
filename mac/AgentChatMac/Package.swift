@@ -16,5 +16,14 @@ let package = Package(
             name: "AgentChatMac",
             path: "Sources/AgentChatMac"
         ),
+        // Unit tests: `swift test` from mac/AgentChatMac (or Cmd-U in Xcode).
+        // They use Swift Testing (`import Testing`), which ships with Xcode,
+        // so this is still dependency-free. `@testable import AgentChatMac`
+        // works on an executable target, so the app code stays where it is.
+        .testTarget(
+            name: "AgentChatMacTests",
+            dependencies: ["AgentChatMac"],
+            path: "Tests/AgentChatMacTests"
+        ),
     ]
 )

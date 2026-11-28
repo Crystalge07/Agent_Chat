@@ -53,6 +53,7 @@ struct MenuContent: View {
             Divider()
         }
 
+        Button("Open AgentChat Window") { windows.openMain(controller: controller) }
         Button("Connect iPhone…") { windows.openPairing(config: controller.config) }
             .disabled(controller.config?.authToken == nil)
         Button("Server Log") { windows.openServerLog(controller: controller) }
@@ -107,23 +108,8 @@ struct MenuContent: View {
         }
     }
 
-    /// NSOpenPanel = the standard macOS "choose a folder" dialog.
     private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose the agentchat folder (the one with server/ and PRD.md)."
-        NSApp.activate()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        if ProjectLocator.isProject(url) {
-            controller.chooseProjectFolder(url)
-        } else {
-            let alert = NSAlert()
-            alert.messageText = "That isn't the AgentChat folder"
-            alert.informativeText = "Pick the folder that contains server/package.json and PRD.md."
-            alert.runModal()
-        }
+        FolderPicker.choose(controller: controller)
     }
 }
 
