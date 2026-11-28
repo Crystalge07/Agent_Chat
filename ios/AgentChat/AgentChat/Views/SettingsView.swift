@@ -24,7 +24,12 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("http://192.168.1.20:3000", text: $serverURL)
+                    // The placeholder must be `Text(verbatim:)`. A plain string
+                    // literal is a LocalizedStringKey, which SwiftUI parses as
+                    // Markdown, and the URL becomes a tappable *link*. While the
+                    // field is empty, taps then hit that link instead of focusing
+                    // the field, so it can't be edited. Verbatim text is never parsed.
+                    TextField("Server URL", text: $serverURL, prompt: Text(verbatim: "http://192.168.1.20:3000"))
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
