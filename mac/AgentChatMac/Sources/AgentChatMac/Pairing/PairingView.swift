@@ -11,8 +11,9 @@
 //  server URL and token (into the Keychain), the same as typing them into
 //  Settings.
 //
-//  The code contains the server's AUTH_TOKEN, so it's hidden until you click
-//  "Show code", and only shown in this window you opened yourself.
+//  The code contains the server's AUTH_TOKEN. It's shown right away (no
+//  "Show code" step) because this window only opens when you ask for it;
+//  close it when you're done, e.g. before sharing your screen.
 //
 
 import AppKit
@@ -24,7 +25,6 @@ struct PairingView: View {
     let config: ServerConfig?
     @State private var addresses: [NetworkAddress] = NetworkAddress.current()
     @State private var selected: String = ""
-    @State private var revealed = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -44,19 +44,13 @@ struct PairingView: View {
                 .frame(maxWidth: 420)
 
                 let url = serverURL(config)
-                ZStack {
+                Group {
                     if let image = QRCode.image(for: pairLink(serverURL: url, token: token)) {
                         Image(nsImage: image)
                             .interpolation(.none) // keep the QR squares sharp when scaled up
                             .resizable()
                             .frame(width: 220, height: 220)
-                            .blur(radius: revealed ? 0 : 14)
                             .accessibilityLabel("Pairing QR code")
-                    }
-                    if !revealed {
-                        Button("Show Code") { revealed = true }
-                            .buttonStyle(.pill(.filled))
-                            .keyboardShortcut(.defaultAction)
                     }
                 }
                 .padding(14)
