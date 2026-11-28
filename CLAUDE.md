@@ -38,6 +38,8 @@ AgentChat: an iMessage-style iOS app for texting my coding agents (Claude Code, 
 ## Handy commands (fill in as they're created)
 - Server dev: `cd server && npm run dev`
 - Server tests: `cd server && npm test`
+- iOS logic tests (models + API client, no Xcode needed): `cd ios && swift test`
+- Mac app tests: `cd mac/AgentChatMac && swift test`
 - Watch a task live: `cd server && npm run watch -- <taskId>`
 - Mac menu-bar app: `./mac/build-app.sh` builds + installs /Applications/AgentChat.app (rerun after Mac code changes); `cd mac/AgentChatMac && swift run` for quick dev runs
 

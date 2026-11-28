@@ -1,0 +1,10 @@
+# .gitattributes: tells GitHub's language bar (Linguist) what to count.
+# These lines only change the stats on GitHub. Git, npm test and Xcode work the same.
+
+# The server's TypeScript tests are test code, not the product, so they're
+# left out of the language percentages (they still run with `npm test`).
+server/test/** linguist-detectable=false
+
+# The HTML mockups are a layout reference for the SwiftUI screens (see
+# CLAUDE.md), not app code, so GitHub treats them as documentation.
+design/mockups/** linguist-documentation
