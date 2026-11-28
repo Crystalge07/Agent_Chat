@@ -9,7 +9,7 @@ import { WebSocketServer } from "ws";
 import { describeClaudeAuth } from "./agents/claudeEnv.js";
 import { createAgents } from "./agents/index.js";
 import { createApp } from "./app.js";
-import { ConfigError, loadConfig } from "./config.js";
+import { ConfigError, configWarnings, loadConfig } from "./config.js";
 import { openDatabase } from "./db/index.js";
 import { RepoRegistry, syncRepos } from "./db/repos.js";
 import { Store } from "./db/store.js";
@@ -24,6 +24,7 @@ import { PrWatcher } from "./tasks/prWatcher.js";
 
 function main(): void {
   const config = loadConfig();
+  for (const warning of configWarnings(config)) console.warn(`[config] ⚠️  ${warning}`);
 
   const db = openDatabase(config.dbPath);
   // repos.json (if any) only seeds the list; repos added in the app live in the DB.

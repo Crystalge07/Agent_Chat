@@ -209,12 +209,54 @@ export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
   return (await git(cwd, ["status", "--porcelain"])).trim().length > 0;
 }
 
-/** Stages everything and commits. Returns false if there was nothing to commit. */
-export async function commitAll(cwd: string, message: string): Promise<boolean> {
-  if (!(await hasUncommittedChanges(cwd))) return false;
+// ---------- files that must never be committed ----------
+//
+// The server commits with `git add -A` (the agent leaves its work
+// uncommitted). If the agent created a .env or a private key and the repo's
+// .gitignore doesn't cover it, that would go straight into a pushed branch
+// and a PR. So brand-new files with secret-looking names are kept out of
+// every commit and every diff, whatever .gitignore says. Files the repo
+// already tracks are left alone: that's the repo's own decision.
+const SENSITIVE_NAMES: RegExp[] = [
+  /^\.env(\..+)?$/, // .env, .env.local, .env.production …
+  /\.(pem|key|p12|pfx|keystore|jks)$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/,
+  /^\.netrc$/,
+  /^credentials(\.json)?$/i,
+];
+// …except the usual committed templates.
+const SAFE_TEMPLATES = /^\.env\.(example|sample|template|dist)$/;
+
+export function isSensitivePath(file: string): boolean {
+  const name = path.basename(file);
+  return !SAFE_TEMPLATES.test(name) && SENSITIVE_NAMES.some((re) => re.test(name));
+}
+
+/**
+ * Removes newly added secret-looking files from the index (the file stays on
+ * disk; it just isn't staged). Returns what it removed, so the caller can tell me.
+ */
+async function unstageSensitive(cwd: string): Promise<string[]> {
+  // --diff-filter=A: only files that are new compared with HEAD.
+  const added = lines(await git(cwd, ["diff", "--cached", "--name-only", "--diff-filter=A"]));
+  const sensitive = added.filter(isSensitivePath);
+  if (sensitive.length > 0) await git(cwd, ["rm", "--cached", "--quiet", "--", ...sensitive]);
+  return sensitive;
+}
+
+/**
+ * Stages everything except secret-looking new files, and commits.
+ * `committed` is false if there was nothing (else) to commit.
+ */
+export async function commitAll(cwd: string, message: string): Promise<{ committed: boolean; skipped: string[] }> {
+  if (!(await hasUncommittedChanges(cwd))) return { committed: false, skipped: [] };
   await git(cwd, ["add", "-A"]);
+  const skipped = await unstageSensitive(cwd);
+  // `diff --cached --quiet` exits 1 when something is staged, 0 when nothing is.
+  const somethingStaged = (await tryGit(cwd, ["diff", "--cached", "--quiet"])) === null;
+  if (!somethingStaged) return { committed: false, skipped };
   await git(cwd, ["commit", "--quiet", "-m", message]);
-  return true;
+  return { committed: true, skipped };
 }
 
 /** True while a rebase is paused on conflicts in this worktree. */
@@ -225,6 +267,15 @@ export function isRebaseInProgress(cwd: string, gitDir: string): boolean {
 /** The worktree's private .git directory (worktrees keep theirs elsewhere). */
 export async function gitDirOf(cwd: string): Promise<string> {
   return path.resolve(cwd, (await git(cwd, ["rev-parse", "--git-dir"])).trim());
+}
+
+/**
+ * The repo's shared .git directory. A worktree has a small private git dir
+ * (HEAD, index, rebase state) but stores objects and branches in the main
+ * checkout's .git. The sandbox needs both paths to let `git add` work.
+ */
+export async function gitCommonDirOf(cwd: string): Promise<string> {
+  return path.resolve(cwd, (await git(cwd, ["rev-parse", "--git-common-dir"])).trim());
 }
 
 /** Files git currently marks as conflicted ("unmerged"). */
@@ -306,7 +357,10 @@ async function mergeBase(cwd: string, defaultBranch: string): Promise<string> {
  * wouldn't appear in the diff until the server commits it.
  */
 async function includeUntracked(cwd: string): Promise<void> {
-  await tryGit(cwd, ["add", "--intent-to-add", "--all"]);
+  // Untracked, not-ignored files, minus secret-looking ones: a new .env or
+  // key must never show up in the app's diff or be handed to another agent.
+  const untracked = lines((await tryGit(cwd, ["ls-files", "--others", "--exclude-standard"])) ?? "").filter((f) => !isSensitivePath(f));
+  if (untracked.length > 0) await tryGit(cwd, ["add", "--intent-to-add", "--", ...untracked]);
 }
 
 /** Files this task changed so far (committed or not), for the overlap checker. */

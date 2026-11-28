@@ -37,11 +37,31 @@ const PARENT_SESSION_VARS = [
 // Keys that would override the OAuth login.
 const API_KEY_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
+// The server's own secrets (from server/.env). An agent never needs them,
+// and handing them over would undo every guardrail: with GITHUB_TOKEN an
+// agent (or a test script in a cloned repo) could push straight to main,
+// and with AUTH_TOKEN it could call this server and approve its own
+// permission prompts. Node's --env-file puts .env into process.env, which
+// child processes inherit by default, so we have to remove them explicitly.
+export const SERVER_SECRET_VARS = ["AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GITHUB_WEBHOOK_SECRET", "NTFY_TOPIC"];
+
+/**
+ * process.env minus the server's secrets: the base environment for every
+ * agent process (Claude, Cursor, Codex).
+ */
+export function agentBaseEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value === undefined || SERVER_SECRET_VARS.includes(key)) continue;
+    env[key] = value;
+  }
+  return env;
+}
+
 /** The env for the Claude CLI child process. `base` defaults to this process's env. */
 export function buildClaudeEnv(config: Pick<Config, "claudeConfigDir">, base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(base)) {
-    if (value === undefined) continue;
+  for (const [key, value] of Object.entries(agentBaseEnv(base))) {
     if (key === "CLAUDE_CONFIG_DIR" || PARENT_SESSION_VARS.includes(key) || API_KEY_VARS.includes(key)) continue;
     env[key] = value;
   }

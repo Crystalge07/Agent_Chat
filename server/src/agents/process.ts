@@ -6,6 +6,19 @@
 
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { agentBaseEnv } from "./claudeEnv.js";
+
+// Cursor and Codex have their own logins, so they don't need Claude's
+// token either. Anything one agent doesn't need, it shouldn't be able to read.
+const NOT_FOR_CLI_AGENTS = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+/** The environment for a CLI agent: no server secrets, no Claude credentials. */
+export function cliAgentEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env = agentBaseEnv(base);
+  for (const key of NOT_FOR_CLI_AGENTS) delete env[key];
+  env.GIT_EDITOR = "true";
+  return env;
+}
 
 export type JsonLine = Record<string, unknown>;
 
@@ -20,7 +33,7 @@ export async function* runJsonLines(opts: {
   const child = spawn(opts.bin, opts.args, {
     cwd: opts.cwd,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_EDITOR: "true" },
+    env: cliAgentEnv(),
   });
 
   let stderr = "";

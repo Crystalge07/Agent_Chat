@@ -417,7 +417,8 @@ export class TaskManager {
     }
 
     // 2) Commit whatever the agent left uncommitted, using its PR title.
-    await gitOps.commitAll(cwd, title);
+    //    Secret-looking new files (.env, keys) are held back; say so.
+    await this.commitAndReport(task, title);
 
     // 3) What changed in total, compared with main.
     const diff = await gitOps.structuredDiff(cwd, repo.defaultBranch);
@@ -524,7 +525,7 @@ export class TaskManager {
    */
   private async prepareFix(task: Task, repo: RepoConfig): Promise<string | null> {
     const cwd = task.worktreePath!;
-    await gitOps.commitAll(cwd, task.title);
+    await this.commitAndReport(task, task.title);
     const rebase = await gitOps.rebaseOntoDefault(cwd, repo.defaultBranch, { leaveConflicts: true });
     if (rebase.ok) return null;
     const files = rebase.conflicts.join(", ");
@@ -670,6 +671,15 @@ export class TaskManager {
   // =====================================================================
   // Small helpers
   // =====================================================================
+
+  /** Commits the worktree and posts a notice if secret-looking files were held back. */
+  private async commitAndReport(task: Task, message: string): Promise<void> {
+    const { skipped } = await gitOps.commitAll(task.worktreePath!, message);
+    if (skipped.length === 0) return;
+    const text = `Not committed (looks like a secret): ${skipped.join(", ")}. The file stays in the worktree; add it to .gitignore or commit it yourself if it's meant to be shared.`;
+    this.post({ repoId: task.repoId, taskId: task.id, author: "system", kind: "system", text, meta: { skippedFiles: skipped } });
+    this.deps.log.write(task.id, { type: "system", text });
+  }
 
   private markStopped(taskId: string, text = "Stopped."): void {
     const task = this.store.getTask(taskId);

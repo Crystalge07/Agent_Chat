@@ -102,7 +102,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbPath: path.resolve(baseDir, env.DB_PATH ?? "./data/agentchat.db"),
     reposConfigPath,
     repos: loadRepos(reposConfigPath),
-    worktreesDir: path.resolve(baseDir, env.WORKTREES_DIR ?? "../.worktrees"),
+    // Outside this repo on purpose: Claude Code reads CLAUDE.md files from
+    // every parent folder of where it runs, so worktrees under agentchat/
+    // would hand every agent *this* project's instructions.
+    worktreesDir: expandHome(env.WORKTREES_DIR?.trim() || "~/agentchat-worktrees"),
     logsDir: path.resolve(baseDir, env.LOGS_DIR ?? "../logs"),
     githubToken: optionalSecret(env.GITHUB_TOKEN),
     githubWebhookSecret: optionalSecret(env.GITHUB_WEBHOOK_SECRET),
@@ -143,6 +146,29 @@ function parseClaudeConfigDir(raw: string | undefined): string | null {
     throw new ConfigError(`CLAUDE_CONFIG_DIR must be an absolute path (or empty), got "${value}"`);
   }
   return expanded;
+}
+
+/**
+ * Startup warnings for settings that work but are risky. Returned (not
+ * printed) so index.ts decides how to show them and tests can check them.
+ */
+export function configWarnings(config: Pick<Config, "host" | "worktreesDir">, serverDir = process.cwd()): string[] {
+  const warnings: string[] = [];
+  if (config.host === "::" || config.host === "0.0.0.0") {
+    warnings.push(
+      `HOST=${config.host} listens on every network (plain HTTP). Anyone on the same Wi-Fi who sees the token can run agents on this Mac. ` +
+        `Set HOST to your Tailscale IP (100.x.y.z) to be reachable only over Tailscale.`,
+    );
+  }
+  // The AgentChat repo itself = the folder above server/.
+  const agentchatRepo = path.resolve(serverDir, "..");
+  if (config.worktreesDir === agentchatRepo || config.worktreesDir.startsWith(agentchatRepo + path.sep)) {
+    warnings.push(
+      `WORKTREES_DIR (${config.worktreesDir}) is inside the AgentChat repo, so agents may read AgentChat's own CLAUDE.md. ` +
+        `Use a folder outside it, e.g. WORKTREES_DIR=~/agentchat-worktrees (existing tasks keep their old paths).`,
+    );
+  }
+  return warnings;
 }
 
 /** "~/code" → "/Users/you/code". Relative paths resolve against server/. */

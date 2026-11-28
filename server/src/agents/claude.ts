@@ -8,8 +8,12 @@
 // Permissions come through the `canUseTool` callback, which is where we
 // apply the safe list and forward everything else to my phone.
 
-import { query, type CanUseTool, type PermissionResult } from "@anthropic-ai/claude-agent-sdk";
+import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { query, type CanUseTool, type Options, type PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { Config } from "../config.js";
+import { gitCommonDirOf, gitDirOf } from "../git.js";
 import { buildClaudeEnv } from "./claudeEnv.js";
 import { EDIT_TOOLS, HARMLESS_TOOLS, isApproval, isInside, isSafeCommand, READ_TOOLS, toolPath } from "./permissions.js";
 import type { AgentAdapter, AgentEvent, RunOptions } from "./types.js";
@@ -40,12 +44,18 @@ export class ClaudeAdapter implements AgentAdapter {
         // canUseTool below, rather than being auto-accepted.
         permissionMode: "default",
         canUseTool: this.permissionHandler(opts),
-        // Load only the target repo's project settings + CLAUDE.md, not my
-        // personal ~/.claude settings, whose broad allow rules would bypass
-        // the safe list.
-        settingSources: ["project"],
-        systemPrompt: { type: "preset", preset: "claude_code" },
-        // process.env minus anything that would hijack the login (see claudeEnv.ts).
+        // Load NO settings files. Not my personal ~/.claude (broad allow
+        // rules would bypass the safe list), and not the repo's own
+        // .claude/settings.json either: a cloned repo could ship allow
+        // rules or hooks that run commands. "project" would also pull in
+        // CLAUDE.md files from *parent* folders (e.g. this AgentChat repo's
+        // own CLAUDE.md, if worktrees live under it). The repo's CLAUDE.md
+        // is still useful context, so it's appended by hand below.
+        settingSources: [],
+        systemPrompt: { type: "preset", preset: "claude_code", append: repoInstructions(opts.cwd) },
+        // Bash runs inside the macOS/Linux sandbox (see sandboxFor below).
+        sandbox: await sandboxFor(opts.cwd),
+        // process.env minus server secrets and anything that would hijack the login (see claudeEnv.ts).
         env: buildClaudeEnv(this.config),
       },
     });
@@ -121,6 +131,66 @@ export class ClaudeAdapter implements AgentAdapter {
     // { "<question text>": "<answer>" } in the tool's input.
     return { behavior: "allow", updatedInput: { ...input, answers } };
   }
+}
+
+/**
+ * The repo's own CLAUDE.md (only the one at the worktree root), as extra
+ * system-prompt text. Since settingSources is empty, the SDK no longer
+ * loads it for us. Capped so a huge file can't crowd out the task.
+ */
+export function repoInstructions(cwd: string): string | undefined {
+  const file = path.join(cwd, "CLAUDE.md");
+  if (!existsSync(file)) return undefined;
+  const text = readFileSync(file, "utf8").slice(0, 20_000);
+  return `# Project instructions (CLAUDE.md from this repo)\n\n${text}`;
+}
+
+/**
+ * Sandbox settings for Claude's Bash tool. The safe list (permissions.ts)
+ * decides *whether* a command runs without asking; the sandbox limits *what
+ * it can touch* once it runs. That matters most for the test command: the
+ * agent can edit the tests, so "run the tests" can mean "run anything".
+ *
+ * - Writes: only the worktree (the default), plus the few parts of the
+ *   shared .git that `git add` / `git rebase --continue` need: the object
+ *   store, this worktree's private git dir, and agent/* branch refs. NOT
+ *   .git/config or .git/hooks: a hook planted there would run outside the
+ *   sandbox the next time the *server* runs git.
+ * - Reads: secrets on this Mac (server/.env, SSH keys, cloud CLIs' logins) are blocked.
+ * - The Claude login token is removed from sandboxed commands' environment.
+ * - allowUnsandboxedCommands: false, so the model can't opt out per command,
+ *   and failIfUnavailable: true, so a broken sandbox fails the run instead
+ *   of silently running unprotected.
+ *
+ * Network access from sandboxed commands is left to the sandbox's default
+ * (new hosts are asked about, which reaches my phone through canUseTool).
+ */
+async function sandboxFor(cwd: string): Promise<NonNullable<Options["sandbox"]>> {
+  const commonDir = await gitCommonDirOf(cwd);
+  const privateDir = await gitDirOf(cwd);
+  const home = os.homedir();
+  return {
+    enabled: true,
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    filesystem: {
+      allowWrite: [
+        path.join(commonDir, "objects"),
+        privateDir,
+        path.join(commonDir, "refs", "heads", "agent"),
+        path.join(commonDir, "logs", "refs", "heads", "agent"),
+      ],
+      denyWrite: [path.join(commonDir, "config"), path.join(commonDir, "hooks")],
+      denyRead: [
+        path.resolve(process.cwd(), ".env"),
+        path.join(home, ".ssh"),
+        path.join(home, ".aws"),
+        path.join(home, ".config", "gh"),
+        path.join(home, ".netrc"),
+      ],
+    },
+    credentials: { envVars: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", mode: "deny" }] },
+  };
 }
 
 /**
