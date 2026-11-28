@@ -242,7 +242,18 @@ export class TaskManager {
 
     if (task.prNumber && this.deps.github) {
       const { github, ref } = this.githubFor(repo);
-      await github.closePr(ref, task.prNumber).catch(() => undefined);
+      try {
+        await github.closePr(ref, task.prNumber);
+      } catch (err) {
+        // Closing failed (GitHub down, no permission). Fine only if the PR is
+        // already closed. Otherwise stop HERE: deleting the worktree and
+        // marking the task rejected would leave an open PR on GitHub that
+        // nothing watches any more.
+        const pr = await github.getPr(ref, task.prNumber).catch(() => null);
+        if (pr?.state !== "closed") {
+          throw new TaskError(502, `Couldn't close PR #${task.prNumber} on GitHub (${(err as Error).message}). Nothing was deleted; try Reject again.`);
+        }
+      }
       await github.deleteBranch(ref, task.branch ?? "");
     }
     await gitOps.removeWorktree(repo.path, task.worktreePath, task.branch);

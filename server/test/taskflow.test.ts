@@ -190,6 +190,21 @@ describe("PR path with GitHub", () => {
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(h.store.getTask(id)!.status, "rejected", "the finished run didn't flip it back to in_review");
   });
+
+  it("Reject deletes nothing when GitHub won't close the PR", async () => {
+    const { h, gh } = setup();
+    h.agents.claude.script = editAltitude(20);
+    const id = await start(h);
+    await eventually(() => h.store.getTask(id)!.status === "in_review");
+    gh.closePr = async () => {
+      throw new Error("GitHub is down");
+    };
+    const res = await post(h, `/tasks/${id}/reject`);
+    assert.equal(res.status, 502);
+    const task = h.store.getTask(id)!;
+    assert.equal(task.status, "in_review");
+    assert.ok(task.worktreePath && existsSync(task.worktreePath), "the worktree is still there");
+  });
 });
 
 describe("questions", () => {
