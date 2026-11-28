@@ -18,6 +18,7 @@ M0–M7 code written in one pass (2026-11-28). Server tested with fake agents; i
 
 ## Log
 <!-- newest first: date · milestone · what got done · how to test · known issues -->
+- **2026-11-28 · iOS swipe-to-reply**: swipe right on a bubble in a repo chat → "Replying to…" bar above the composer; sending goes to that bubble's task (`POST /tasks/:id/messages`, same worktree/PR/Terminal window) instead of starting a new task. Disabled for merged/rejected tasks. VoiceOver: "Reply" action. Simulator build: succeeded, 0 warnings. Not yet tried on a device. The sent message doesn't show a quoted bubble (would need server-side reply metadata).
 - **2026-11-28 · Xcode setup**: template files removed; Info.plist keys added (build settings + `ios/AgentChat/AgentChat-Info.plist` for URL scheme/ATS); data types marked `nonisolated` for the project's MainActor default. `xcodebuild` simulator build: succeeded, 0 warnings. Widget extension not added yet.
 - **2026-11-28 · M0–M7 (one pass, per your request)**
   - Server: config, SQLite migrations, bearer auth, all PRD endpoints, WebSocket hub, task manager (worktrees, per-task + global queues, questions, stop, restart recovery), Claude (Agent SDK) / Cursor / Codex adapters, commit → rebase → push → PR, merge/reject/fix-conflicts, PR poller + signed webhooks, overlap warnings, ntfy, task logs + `npm run watch`, demo Terminal windows.

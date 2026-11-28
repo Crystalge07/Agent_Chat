@@ -334,3 +334,85 @@ struct TaskCard: View {
         .accessibilityHint("Opens the task")
     }
 }
+
+// MARK: - Swipe to reply
+
+/// iMessage-style swipe right on a bubble to reply to it. The bubble follows
+/// your finger, a reply arrow fades in behind it, and there's a light tap once
+/// you've pulled far enough. Let go past that point and `onReply` fires; the
+/// bubble always springs back.
+///
+/// Why this matters here: typing in the repo chat starts a NEW task, but a
+/// swipe-reply sends to the bubble's EXISTING task (same worktree, same PR,
+/// same Terminal window).
+struct SwipeToReply: ViewModifier {
+    let isEnabled: Bool
+    let onReply: () -> Void
+
+    /// How far the bubble has moved right (after rubber-banding).
+    @State private var offset: CGFloat = 0
+    /// Decided on the first movement of each drag: horizontal → we handle it,
+    /// vertical → it's a scroll, so we ignore the whole drag.
+    @State private var isHorizontal: Bool?
+    /// Changes each time the swipe crosses the threshold → triggers the haptic.
+    @State private var armedCount = 0
+
+    /// Pull at least this far (points) to reply.
+    private let threshold: CGFloat = 60
+    private var isArmed: Bool { offset >= threshold }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: offset)
+            // The arrow sits behind the row's leading edge and is uncovered
+            // as the bubble slides right.
+            .background(alignment: .leading) {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .opacity(min(offset / threshold, 1))
+                    .scaleEffect(isArmed ? 1 : 0.75)
+                    .animation(.snappy(duration: 0.15), value: isArmed)
+            }
+            // `simultaneousGesture` (not `.gesture`) so the ScrollView still
+            // gets vertical drags; a plain `.gesture` here would steal them.
+            // `including: .subviews` turns our drag off but keeps buttons
+            // inside the bubble (Merge, answer chips) working.
+            .simultaneousGesture(drag, including: isEnabled ? .all : .subviews)
+            .sensoryFeedback(.impact(weight: .light), trigger: armedCount)
+            // VoiceOver can't swipe a bubble, so offer the same thing as an action.
+            .accessibilityAction(named: "Reply") { if isEnabled { onReply() } }
+    }
+
+    private var drag: some Gesture {
+        // minimumDistance so a tap or a tiny wobble isn't treated as a swipe.
+        DragGesture(minimumDistance: 15)
+            .onChanged { value in
+                if isHorizontal == nil {
+                    isHorizontal = abs(value.translation.width) > abs(value.translation.height)
+                }
+                guard isHorizontal == true else { return }
+                let wasArmed = isArmed
+                offset = rubberBanded(max(0, value.translation.width)) // right only
+                if isArmed && !wasArmed { armedCount += 1 }
+            }
+            .onEnded { _ in
+                if isHorizontal == true && isArmed { onReply() }
+                isHorizontal = nil
+                withAnimation(.spring(duration: 0.3)) { offset = 0 }
+            }
+    }
+
+    /// Moves 1:1 up to the threshold, then gets "heavier" so the bubble can't
+    /// be dragged across the screen.
+    private func rubberBanded(_ x: CGFloat) -> CGFloat {
+        x <= threshold ? x : threshold + (x - threshold) * 0.25
+    }
+}
+
+extension View {
+    /// See `SwipeToReply`. An extension so call sites read `.swipeToReply(...)`.
+    func swipeToReply(isEnabled: Bool, onReply: @escaping () -> Void) -> some View {
+        modifier(SwipeToReply(isEnabled: isEnabled, onReply: onReply))
+    }
+}

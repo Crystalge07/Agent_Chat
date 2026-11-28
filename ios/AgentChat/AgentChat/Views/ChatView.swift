@@ -17,6 +17,9 @@ struct ChatView: View {
     @State private var actions = TaskActionState()
     @FocusState private var composerFocused: Bool
     @State private var conflictCount = 0 // bumps → warning haptic
+    /// Set by swiping right on a bubble. While set, sending goes to that
+    /// bubble's task instead of starting a new one.
+    @State private var replyingTo: ReplyTarget?
 
     private var repo: Repo? { model.repos.first { $0.id == repoId } }
     private var messages: [ChatMessage] { model.repoMessages[repoId] ?? [] }
@@ -51,7 +54,13 @@ struct ChatView: View {
                 model.markRead(repoId)
             }
             .safeAreaInset(edge: .bottom) {
-                Composer(text: $draft, onSend: { text in await model.send(text, toRepo: repoId) }, focus: $composerFocused)
+                Composer(
+                    text: $draft,
+                    onSend: send,
+                    focus: $composerFocused,
+                    replyingTo: replyingTo,
+                    onCancelReply: { replyingTo = nil }
+                )
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -93,6 +102,9 @@ struct ChatView: View {
             showAvatar: !message.isMine && next?.author != message.author,
             onAction: handle
         )
+        .swipeToReply(isEnabled: canReply(to: message, task: task)) {
+            if let task { startReply(to: message, task: task) }
+        }
         // 2pt between bubbles from the same sender, 12pt when the sender changes.
         .padding(.top, previous?.author == message.author ? 2 : 12)
 
@@ -115,6 +127,41 @@ struct ChatView: View {
             HStack { Spacer(); TimestampLabel(date: message.date, prefix: "Read").fixedSize() }
                 .padding(.top, 2)
         }
+    }
+
+    // MARK: - Sending + swipe-to-reply
+
+    /// The composer's send button. With a reply target, the message goes to
+    /// that task (same worktree/PR/Terminal window); otherwise it starts a
+    /// new task, which is what a plain message in the repo chat means.
+    private func send(_ text: String) async -> Bool {
+        guard let target = replyingTo else {
+            return await model.send(text, toRepo: repoId)
+        }
+        let sent = await model.send(text, toTask: target.taskId)
+        if sent { replyingTo = nil } // keep the bar on failure so a retry goes to the same task
+        return sent
+    }
+
+    /// Only real chat bubbles from a task that can still take messages.
+    /// The server refuses messages to merged/rejected tasks (409), so don't
+    /// offer the swipe there.
+    private func canReply(to message: ChatMessage, task: AgentTask?) -> Bool {
+        guard let task, task.status != .merged, task.status != .rejected else { return false }
+        switch message.kind {
+        case .text, .question, .result, .error, .prLink: return true
+        case .system, .progress, .unknown: return false
+        }
+    }
+
+    private func startReply(to message: ChatMessage, task: AgentTask) {
+        replyingTo = ReplyTarget(
+            taskId: task.id,
+            who: message.isMine ? "yourself" : (message.agent?.displayName ?? message.author.capitalized),
+            taskTitle: task.title,
+            quote: message.text
+        )
+        composerFocused = true // open the keyboard, like iMessage
     }
 
     private var lastMineIndex: Int? { messages.lastIndex(where: \.isMine) }

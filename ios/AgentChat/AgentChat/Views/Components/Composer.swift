@@ -15,12 +15,21 @@ struct Composer: View {
     var onSend: (String) async -> Bool
     // Lets a parent focus the field (e.g. "Keep going" button).
     var focus: FocusState<Bool>.Binding
+    // Set when you swipe-reply to a bubble in the repo chat: shows the
+    // "Replying to…" bar. The parent decides where the message goes; this
+    // view only displays it. nil (the default) = no bar, e.g. in Task Detail.
+    var replyingTo: ReplyTarget? = nil
+    var onCancelReply: () -> Void = {}
 
     @State private var isSending = false
     @State private var sendCount = 0 // changes on each send → triggers the haptic
 
     var body: some View {
         VStack(spacing: 6) {
+            if let replyingTo {
+                ReplyBar(target: replyingTo, onCancel: onCancelReply)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let query = mentionQuery {
                 MentionChips(query: query) { agent in insertMention(agent) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -65,6 +74,7 @@ struct Composer: View {
         .padding(.vertical, 6)
         .background(.bar)
         .animation(.easeOut(duration: 0.15), value: mentionQuery)
+        .animation(.easeOut(duration: 0.2), value: replyingTo)
         .sensoryFeedback(.impact(weight: .light), trigger: sendCount) // haptic on send
     }
 
@@ -94,6 +104,49 @@ struct Composer: View {
         text = ""
         if !(await onSend(message)) { text = message } // put it back if it failed
         isSending = false
+    }
+}
+
+/// What a swipe-reply points at: the task the message will go to, plus the
+/// text shown in the "Replying to…" bar.
+struct ReplyTarget: Equatable {
+    let taskId: String
+    let who: String       // "Claude", or "yourself" for my own bubble
+    let taskTitle: String
+    let quote: String     // the bubble's text, shown on one line
+}
+
+/// "Replying to Claude · Fix takeoff bug" + a one-line quote and a cancel ✕.
+struct ReplyBar: View {
+    let target: ReplyTarget
+    let onCancel: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            // A thin bar on the left, like a quoted message.
+            Capsule().fill(Theme.accent).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Replying to \(target.who) · \(target.taskTitle)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(target.quote)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button(action: onCancel) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44) // 44pt touch target (DESIGN.md)
+            }
+            .accessibilityLabel("Cancel reply")
+        }
+        .frame(height: 40)
+        .padding(.leading, 8)
+        .accessibilityElement(children: .contain)
     }
 }
 
