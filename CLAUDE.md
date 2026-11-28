@@ -39,6 +39,7 @@ AgentChat: an iMessage-style iOS app for texting my coding agents (Claude Code, 
 - Server dev: `cd server && npm run dev`
 - Server tests: `cd server && npm test`
 - Watch a task live: `cd server && npm run watch -- <taskId>`
+- Mac menu-bar app: `cd mac/AgentChatMac && swift run` (or open its Package.swift in Xcode)
 
 ## Git attribution
 - Never add `Co-Authored-By: Claude`, "Generated with Claude Code", or any Claude/Anthropic attribution to commits or PRs. I am the only author. (`.claude/settings.json` disables it and `.githooks/commit-msg` strips it; run `git config core.hooksPath .githooks` after a fresh clone.)

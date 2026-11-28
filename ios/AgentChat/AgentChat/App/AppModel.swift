@@ -50,6 +50,20 @@ final class AppModel {
 
     var path = NavigationPath()
 
+    // MARK: Pairing (agentchat://pair?url=…&token=…, from the Mac app's QR code)
+
+    /// A scanned pairing link waiting for me to tap "Connect". nil = none.
+    var pendingPairing: PairingRequest?
+
+    /// Saves the server URL + token from a confirmed pairing link (the same
+    /// as typing them into Settings), then reconnects.
+    func acceptPairing(_ request: PairingRequest) async {
+        pendingPairing = nil
+        serverURL = request.serverURL
+        token = request.token // didSet stores it in the Keychain
+        await connect()
+    }
+
     /// Where a NavigationLink can go. `Hashable` so it can sit in a NavigationPath.
     enum Route: Hashable {
         case repo(String)
@@ -262,7 +276,15 @@ final class AppModel {
 
     /// agentchat://task/<id> (from ntfy notifications, widgets, Live Activities).
     func open(_ url: URL) {
-        guard url.scheme == "agentchat", url.host() == "task", let taskId = url.pathComponents.dropFirst().first else { return }
+        guard url.scheme == "agentchat" else { return }
+        if url.host() == "pair" {
+            // Never apply a pairing link silently: any web page or message
+            // could contain one, and it would point the app at a different
+            // server. Park it here; AgentChatApp shows a confirm alert.
+            pendingPairing = PairingRequest(url)
+            return
+        }
+        guard url.host() == "task", let taskId = url.pathComponents.dropFirst().first else { return }
         var newPath = NavigationPath()
         if let repoId = tasks[taskId]?.repoId { newPath.append(Route.repo(repoId)) }
         newPath.append(Route.task(taskId))
@@ -317,5 +339,25 @@ final class AppModel {
             guard !Task.isCancelled else { return }
             await refreshRepos()
         }
+    }
+}
+
+/// A parsed agentchat://pair?url=http://my-mac.local:3000&token=… link.
+/// `nonisolated`: plain data, usable off the main actor (the project makes
+/// types MainActor by default).
+nonisolated struct PairingRequest: Equatable, Sendable {
+    let serverURL: String
+    let token: String
+
+    /// Returns nil for anything malformed, so a bad link just does nothing.
+    /// Only http(s) server URLs are accepted.
+    init?(_ link: URL) {
+        guard let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems,
+              let rawURL = items.first(where: { $0.name == "url" })?.value,
+              let token = items.first(where: { $0.name == "token" })?.value, !token.isEmpty,
+              let server = URL(string: rawURL), ["http", "https"].contains(server.scheme ?? ""), server.host() != nil
+        else { return nil }
+        self.serverURL = rawURL
+        self.token = token
     }
 }

@@ -27,6 +27,22 @@ struct AgentChatApp: App {
                 .preferredColorScheme(colorScheme)
                 // Deep links: agentchat://task/<id>
                 .onOpenURL { model.open($0) }
+                // Pairing links (the Mac app's QR code) need a yes first.
+                // `presenting:` hands the parked request to the buttons, and
+                // the alert shows whenever `isPresented` is true.
+                .alert(
+                    "Connect to this server?",
+                    isPresented: Binding(
+                        get: { model.pendingPairing != nil },
+                        set: { if !$0 { model.pendingPairing = nil } }
+                    ),
+                    presenting: model.pendingPairing
+                ) { request in
+                    Button("Connect") { Task { await model.acceptPairing(request) } }
+                    Button("Cancel", role: .cancel) { model.pendingPairing = nil }
+                } message: { request in
+                    Text("AgentChat will use \(request.serverURL) and its token from now on. Only connect if this QR code came from your own Mac.")
+                }
                 .task { await model.connect() }
                 .onChange(of: scenePhase) { _, phase in
                     // Free Apple account = no push, so the socket only runs
