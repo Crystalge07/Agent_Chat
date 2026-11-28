@@ -47,6 +47,41 @@ nonisolated struct APIClient: Sendable {
         try await request("GET", "repos", as: [Repo].self)
     }
 
+    // MARK: Adding / removing repos
+
+    func githubRepos(query: String = "") async throws -> [GitHubRepo] {
+        try await request("GET", "github/repos", query: query.isEmpty ? [] : [URLQueryItem(name: "q", value: query)], as: [GitHubRepo].self)
+    }
+
+    func localRepos() async throws -> [LocalRepo] {
+        try await request("GET", "local-repos", as: [LocalRepo].self)
+    }
+
+    /// Where a new conversation's repo comes from.
+    enum RepoSource: Sendable {
+        case github(String) // "owner/name"
+        case url(String)
+        case path(String)
+    }
+
+    /// Adds a repo. Cloning can take minutes, so this waits much longer than
+    /// other calls. `cloneId` tags the live progress events for this clone.
+    func addRepo(_ source: RepoSource, cloneId: String) async throws -> AddRepoResult {
+        var body = ["cloneId": cloneId]
+        switch source {
+        case .github(let name): body["github"] = name
+        case .url(let url): body["url"] = url
+        case .path(let path): body["path"] = path
+        }
+        return try await request("POST", "repos", body: body, timeout: 600, as: AddRepoResult.self)
+    }
+
+    /// Swipe to delete: hides the conversation. Nothing on disk is deleted.
+    func removeRepo(_ repoId: String) async throws {
+        struct Removed: Decodable { let removed: String }
+        _ = try await request("DELETE", "repos/\(repoId)", as: Removed.self)
+    }
+
     func repoMessages(_ repoId: String, before: Double? = nil) async throws -> RepoMessagesPage {
         var query = [URLQueryItem(name: "limit", value: "80")]
         if let before { query.append(URLQueryItem(name: "before", value: String(Int(before)))) }
@@ -106,13 +141,14 @@ nonisolated struct APIClient: Sendable {
         _ path: String,
         query: [URLQueryItem] = [],
         body: [String: String]? = nil,
+        timeout: TimeInterval = 30,
         as type: T.Type
     ) async throws -> T {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         if !query.isEmpty { components?.queryItems = query }
         guard let url = components?.url else { throw APIError(message: "Bad server URL") }
 
-        var req = URLRequest(url: url, timeoutInterval: 30)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {

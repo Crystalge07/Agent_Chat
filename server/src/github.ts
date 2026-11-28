@@ -20,6 +20,24 @@ export function parseGitHubRemote(remote: string): RepoRef | null {
   return match ? { owner: match[1]!, repo: match[2]! } : null;
 }
 
+/** A repo as the "Your GitHub repos" list shows it. */
+export interface GitHubRepoInfo {
+  fullName: string; // "me/hope-drone"
+  name: string;
+  owner: string;
+  description: string | null;
+  private: boolean;
+  defaultBranch: string;
+  cloneUrl: string; // https://github.com/me/hope-drone.git
+  updatedAt: string | null;
+}
+
+/** The repo operations the "add a repo" flow needs (an interface so tests can fake it). */
+export interface GitHubRepoSource {
+  listRepos(): Promise<GitHubRepoInfo[]>;
+  getRepo(ref: RepoRef): Promise<GitHubRepoInfo>;
+}
+
 export type MergeableState = "clean" | "conflicting" | "unknown";
 
 export interface PrState {
@@ -28,11 +46,35 @@ export interface PrState {
   mergeable: MergeableState;
 }
 
-export class GitHub {
+export class GitHub implements GitHubRepoSource {
   private octokit: Octokit;
+  // The repo list barely changes; cache it so typing in the search box
+  // doesn't hit GitHub's API on every keystroke.
+  private repoCache: { at: number; repos: GitHubRepoInfo[] } | null = null;
 
   constructor(token: string) {
     this.octokit = new Octokit({ auth: token, userAgent: "agentchat-server" });
+  }
+
+  /**
+   * Repos this token can see, most recently updated first. Capped at 300:
+   * plenty for a picker, and a fine-grained token is scoped to a few anyway.
+   */
+  async listRepos(): Promise<GitHubRepoInfo[]> {
+    if (this.repoCache && Date.now() - this.repoCache.at < 60_000) return this.repoCache.repos;
+    const repos: GitHubRepoInfo[] = [];
+    // paginate.iterator fetches page after page lazily, so we can stop early.
+    for await (const page of this.octokit.paginate.iterator(this.octokit.rest.repos.listForAuthenticatedUser, { sort: "updated", per_page: 100 })) {
+      repos.push(...page.data.map(toInfo));
+      if (repos.length >= 300) break;
+    }
+    this.repoCache = { at: Date.now(), repos };
+    return repos;
+  }
+
+  async getRepo(ref: RepoRef): Promise<GitHubRepoInfo> {
+    const { data } = await this.octokit.rest.repos.get({ owner: ref.owner, repo: ref.repo });
+    return toInfo(data);
   }
 
   /** Opens a PR from `branch` into `base`, or returns the one that's already open. */
@@ -85,4 +127,27 @@ export class GitHub {
       // Already gone (e.g. GitHub's "auto-delete head branches" setting). Fine.
     }
   }
+}
+
+/** The fields we use from GitHub's repo objects (list and get share them). */
+function toInfo(data: {
+  full_name: string;
+  name: string;
+  owner: { login: string };
+  description: string | null;
+  private: boolean;
+  default_branch?: string;
+  clone_url?: string;
+  updated_at?: string | null;
+}): GitHubRepoInfo {
+  return {
+    fullName: data.full_name,
+    name: data.name,
+    owner: data.owner.login,
+    description: data.description,
+    private: data.private,
+    defaultBranch: data.default_branch ?? "main",
+    cloneUrl: data.clone_url ?? `https://github.com/${data.full_name}.git`,
+    updatedAt: data.updated_at ?? null,
+  };
 }

@@ -11,7 +11,9 @@ import type { AgentRegistry } from "../src/agents/index.js";
 import type { AgentAdapter, AgentEvent, RunOptions } from "../src/agents/types.js";
 import type { AgentName, Config, RepoConfig } from "../src/config.js";
 import { openDatabase, type Db } from "../src/db/index.js";
-import { syncRepos } from "../src/db/repos.js";
+import { RepoRegistry, syncRepos } from "../src/db/repos.js";
+import type { GitHubRepoSource } from "../src/github.js";
+import { RepoAdder } from "../src/repos/adder.js";
 import { Store } from "../src/db/store.js";
 import type { Notification, Notifier } from "../src/notifier.js";
 import { TaskLog } from "../src/taskLog.js";
@@ -59,7 +61,7 @@ export function makeGitRepo(): string {
   return dir;
 }
 
-export function makeHarness(repos: RepoConfig[], existingDb?: Db, overrides: Partial<Config> = {}) {
+export function makeHarness(repos: RepoConfig[], existingDb?: Db, overrides: Partial<Config> = {}, github: GitHubRepoSource | null = null) {
   const scratch = mkdtempSync(path.join(tmpdir(), "agentchat-"));
   const config: Config = {
     port: 0,
@@ -79,6 +81,8 @@ export function makeHarness(repos: RepoConfig[], existingDb?: Db, overrides: Par
     demoTerminals: false,
     demoTerminalAutocloseSeconds: 0,
     claudeConfigDir: null,
+    cloneDir: path.join(scratch, "clones"),
+    localRepoDirs: [path.join(scratch, "code")],
     cursorBin: "agent",
     codexBin: "codex",
     ...overrides,
@@ -86,19 +90,22 @@ export function makeHarness(repos: RepoConfig[], existingDb?: Db, overrides: Par
   const db = existingDb ?? openDatabase(":memory:");
   if (!existingDb) syncRepos(db, repos);
   const store = new Store(db);
+  const registry = new RepoRegistry(db);
   const agents = { claude: new FakeAgent("claude"), cursor: new FakeAgent("cursor"), codex: new FakeAgent("codex") };
   const notifier = new RecordingNotifier();
   const manager = new TaskManager({
     config,
     store,
+    repos: registry,
     agents: agents as AgentRegistry,
     notifier,
     github: null,
     log: new TaskLog(config.logsDir),
     demo: null,
   });
-  const app = createApp({ db, config, store, manager, watcher: null });
-  return { app, db, store, manager, agents, notifier, config };
+  const adder = new RepoAdder(config, registry, store, github);
+  const app = createApp({ db, config, store, manager, registry, adder, watcher: null });
+  return { app, db, store, manager, agents, notifier, config, registry, scratch };
 }
 
 /** Polls until `check` passes (runs happen in the background). */

@@ -42,6 +42,7 @@ final class AppModel {
     var repoMessages: [String: [ChatMessage]] = [:] // by repo id (chat view, no progress)
     var taskMessages: [String: [ChatMessage]] = [:] // by task id (detail view, incl. progress)
     var liveProgress: [String: String] = [:] // task id → "Running pytest…"
+    var cloneProgress: [String: ServerEvent.CloneProgress] = [:] // clone id → latest progress
     var isLive = false // WebSocket connected
     var lastError: String?
 
@@ -183,6 +184,38 @@ final class AppModel {
 
     enum TaskAction { case merge, reject, fixConflicts, stop }
 
+    // MARK: - Adding / removing repos
+
+    /// Adds a repo and returns its id (or nil on failure, with lastError set).
+    /// Progress for this clone arrives in `cloneProgress[cloneId]`.
+    func addRepo(_ source: APIClient.RepoSource, cloneId: String) async -> String? {
+        guard let client else { return nil }
+        defer { cloneProgress[cloneId] = nil }
+        do {
+            let result = try await client.addRepo(source, cloneId: cloneId)
+            await refreshRepos()
+            return result.repoId
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Removes a conversation. Returns an error message to show, or nil on
+    /// success (e.g. the server refuses while an agent is working there).
+    func removeRepo(_ repoId: String) async -> String? {
+        guard let client else { return "Not connected" }
+        do {
+            try await client.removeRepo(repoId)
+            repos.removeAll { $0.id == repoId }
+            repoMessages[repoId] = nil
+            await refreshRepos()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func stopAll() async {
         do { try await client?.stopAll() } catch { lastError = error.localizedDescription }
     }
@@ -230,6 +263,10 @@ final class AppModel {
         case .taskProgress(let progress):
             liveProgress[progress.taskId] = progress.text
             if let task = tasks[progress.taskId] { liveActivities.update(task: task, progress: progress.text) }
+        case .cloneProgress(let progress):
+            cloneProgress[progress.cloneId] = progress
+        case .reposChanged:
+            scheduleRepoRefresh()
         case .other:
             break
         }

@@ -1,11 +1,11 @@
 // db/repos.ts: reading and writing the `repos` table.
 //
-// repos.json is the source of truth for *which* repos exist (PRD open
-// question: repos are config-only in v1). We copy it into the database on
-// every startup so the other tables (tasks, messages) can reference repos
-// with real foreign keys, and so queries can join against them.
+// Which repos exist (PRD open question, now answered): repos can be added from the app (GitHub, a URL,
+// or a folder on this Mac) or seeded from repos.json. The database is the
+// source of truth either way, so tasks/messages can reference repos with
+// real foreign keys.
 
-import type { RepoConfig } from "../config.js";
+import type { AgentName, RepoConfig } from "../config.js";
 import type { Db } from "./index.js";
 
 /** The status dot on the conversation list (PRD 4.1). */
@@ -30,31 +30,32 @@ export interface RepoSummary {
 const STATUS_PRIORITY: RepoStatus[] = ["waiting_on_user", "conflicted", "error", "running", "in_review"];
 
 /**
- * Inserts new repos and updates changed ones. Repos removed from repos.json
- * are *not* deleted, because their old tasks and messages still point at
- * them. They just stop being listed (see listRepos).
+ * Seeds repos from repos.json (optional) on startup: inserts new ones and
+ * updates changed ones. It never un-removes a repo: if you swiped one away
+ * in the app, it stays gone even though it's still in the file.
  */
 export function syncRepos(db: Db, repos: RepoConfig[]): void {
   // "INSERT ... ON CONFLICT DO UPDATE" is SQLite's upsert: insert the row, or
-  // if the id already exists, update it in place.
+  // if the id already exists, update it in place (removed_at untouched).
   const upsert = db.prepare(`
-    INSERT INTO repos (id, display_name, path, remote, default_branch, default_agent, test_command)
-    VALUES (@id, @displayName, @path, @remote, @defaultBranch, @defaultAgent, @testCommand)
+    INSERT INTO repos (id, display_name, path, remote, default_branch, default_agent, test_command, source, sort_order, created_at)
+    VALUES (@id, @displayName, @path, @remote, @defaultBranch, @defaultAgent, @testCommand, 'config', @sortOrder, @now)
     ON CONFLICT (id) DO UPDATE SET
       display_name   = excluded.display_name,
       path           = excluded.path,
       remote         = excluded.remote,
       default_branch = excluded.default_branch,
       default_agent  = excluded.default_agent,
-      test_command   = excluded.test_command
+      test_command   = excluded.test_command,
+      sort_order     = excluded.sort_order
   `);
 
   // One transaction for the whole sync: faster, and all-or-nothing.
   db.transaction(() => {
-    for (const repo of repos) {
+    repos.forEach((repo, index) => {
       // SQLite can't bind `undefined`, so turn a missing testCommand into NULL.
-      upsert.run({ ...repo, testCommand: repo.testCommand ?? null });
-    }
+      upsert.run({ ...repo, testCommand: repo.testCommand ?? null, sortOrder: index, now: Date.now() });
+    });
   })();
 }
 
@@ -70,29 +71,118 @@ interface RepoRow {
 }
 
 /**
- * Lists the repos currently in repos.json (in config order) with their latest
- * message. `activeIds` is the list from config, so repos removed from the
- * file disappear from the app without deleting their history.
+ * Every active (not removed) repo with its latest message, ordered like the
+ * Messages app: most recent activity first. Repos with no messages yet keep
+ * their repos.json order, then newest-added first.
  */
-export function listRepos(db: Db, activeIds: string[]): RepoSummary[] {
-  // For each repo, a subquery picks its single newest message. In M0 there
-  // are no messages yet, so the last_* columns are all NULL.
-  const getRepo = db.prepare(`
-    SELECT r.id, r.display_name, r.default_branch, r.default_agent,
-           m.author AS last_author, m.text AS last_text, m.created_at AS last_created_at
-    FROM repos r
-    LEFT JOIN messages m ON m.id = (
-      SELECT id FROM messages WHERE repo_id = r.id AND kind != 'progress' ORDER BY created_at DESC LIMIT 1
+export function listRepos(db: Db): RepoSummary[] {
+  const rows = db
+    .prepare(
+      `SELECT r.id, r.display_name, r.default_branch, r.default_agent,
+              m.author AS last_author, m.text AS last_text, m.created_at AS last_created_at
+       FROM repos r
+       LEFT JOIN messages m ON m.id = (
+         SELECT id FROM messages WHERE repo_id = r.id AND kind != 'progress' ORDER BY created_at DESC LIMIT 1
+       )
+       WHERE r.removed_at IS NULL
+       ORDER BY (m.created_at IS NULL), m.created_at DESC, (r.sort_order IS NULL), r.sort_order, r.created_at DESC`,
     )
-    WHERE r.id = ?
-  `);
+    .all() as RepoRow[];
+  return rows.map((row) => toSummary(row, pickStatusTask(db, row.id)));
+}
 
-  const summaries: RepoSummary[] = [];
-  for (const id of activeIds) {
-    const row = getRepo.get(id) as RepoRow | undefined;
-    if (row) summaries.push(toSummary(row, pickStatusTask(db, id)));
+/** One repo's summary (for the POST /repos response). */
+export function getRepoSummary(db: Db, id: string): RepoSummary | null {
+  return listRepos(db).find((r) => r.id === id) ?? null;
+}
+
+// ---------- The registry: the set of repos agents can work on ----------
+
+export type RepoSource = "config" | "github" | "url" | "local";
+
+interface RepoConfigRow {
+  id: string;
+  display_name: string;
+  path: string;
+  remote: string;
+  default_branch: string;
+  default_agent: string;
+  test_command: string | null;
+  removed_at: number | null;
+}
+
+function toConfig(row: RepoConfigRow): RepoConfig {
+  return {
+    id: row.id,
+    displayName: row.display_name,
+    path: row.path,
+    remote: row.remote,
+    defaultBranch: row.default_branch,
+    defaultAgent: row.default_agent as AgentName,
+    testCommand: row.test_command ?? undefined,
+  };
+}
+
+/**
+ * The database is the source of truth for repos (repos.json is only an
+ * optional seed). Everything that needs "the repo with id X" goes through
+ * here, so repos added from the app work exactly like configured ones.
+ */
+export class RepoRegistry {
+  constructor(private readonly db: Db) {}
+
+  /** Active repos only. */
+  list(): RepoConfig[] {
+    const rows = this.db.prepare("SELECT * FROM repos WHERE removed_at IS NULL ORDER BY (sort_order IS NULL), sort_order, created_at").all() as RepoConfigRow[];
+    return rows.map(toConfig);
   }
-  return summaries;
+
+  /** An active repo by id, or null. */
+  get(id: string): RepoConfig | null {
+    const row = this.db.prepare("SELECT * FROM repos WHERE id = ? AND removed_at IS NULL").get(id) as RepoConfigRow | undefined;
+    return row ? toConfig(row) : null;
+  }
+
+  /** Any repo (active or removed) checked out at this path. */
+  findByPath(repoPath: string): { repo: RepoConfig; removed: boolean } | null {
+    const row = this.db.prepare("SELECT * FROM repos WHERE path = ? ORDER BY (removed_at IS NULL) DESC LIMIT 1").get(repoPath) as RepoConfigRow | undefined;
+    return row ? { repo: toConfig(row), removed: row.removed_at !== null } : null;
+  }
+
+  /** Inserts a new repo, picking a free id from `name` ("Hope Drone" → "hope-drone", "hope-drone-2", …). */
+  add(input: Omit<RepoConfig, "id"> & { name: string; source: RepoSource }): RepoConfig {
+    const id = this.freeId(slugify(input.name));
+    this.db
+      .prepare(
+        `INSERT INTO repos (id, display_name, path, remote, default_branch, default_agent, test_command, source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, input.displayName, input.path, input.remote, input.defaultBranch, input.defaultAgent, input.testCommand ?? null, input.source, Date.now());
+    return this.get(id)!;
+  }
+
+  /** Brings back a removed repo (e.g. you re-add a repo you swiped away). */
+  restore(id: string): RepoConfig {
+    this.db.prepare("UPDATE repos SET removed_at = NULL WHERE id = ?").run(id);
+    return this.get(id)!;
+  }
+
+  /** Hides the repo. Rows stay (tasks/messages point at it); files on disk are untouched. */
+  remove(id: string): void {
+    this.db.prepare("UPDATE repos SET removed_at = ? WHERE id = ?").run(Date.now(), id);
+  }
+
+  private freeId(base: string): string {
+    const taken = new Set((this.db.prepare("SELECT id FROM repos").all() as Array<{ id: string }>).map((r) => r.id));
+    if (!taken.has(base)) return base;
+    for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
+  }
+}
+
+/** "Hope_Drone.v2" → "hope-drone-v2". Repo ids must match /^[a-z0-9][a-z0-9-]*$/. */
+export function slugify(name: string): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return slug || "repo";
 }
 
 interface StatusTaskRow {

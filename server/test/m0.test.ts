@@ -94,13 +94,19 @@ describe("GET /repos", () => {
     assert.deepEqual(body.find((r) => r.id === "sandbox")?.lastMessage, { author: "claude", text: "newest", createdAt: 2000 });
   });
 
-  it("hides repos removed from config but keeps them in the db", async () => {
+  it("keeps repos when they leave repos.json (it's only a seed), and a removed repo stays removed", async () => {
     const { db } = makeApp();
-    // Simulate a restart where repos.json now only lists "sandbox".
+    // Restart where repos.json now only lists "sandbox": hope-drone stays (the DB is the source of truth).
     syncRepos(db, [REPOS[1]!]);
-    const app = makeHarness([REPOS[1]!], db).app;
-    const body = (await (await app.request("/repos", auth)).json()) as Array<{ id: string }>;
-    assert.deepEqual(body.map((r) => r.id), ["sandbox"]);
+    const h = makeHarness([REPOS[1]!], db);
+    let body = (await (await h.app.request("/repos", auth)).json()) as Array<{ id: string }>;
+    assert.deepEqual(body.map((r) => r.id).sort(), ["hope-drone", "sandbox"]);
+
+    // Swipe-to-delete sandbox, then restart with it still in repos.json: it must not come back.
+    h.registry.remove("sandbox");
+    syncRepos(db, [REPOS[1]!]);
+    body = (await (await h.app.request("/repos", auth)).json()) as Array<{ id: string }>;
+    assert.deepEqual(body.map((r) => r.id), ["hope-drone"]);
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM repos").get() as { n: number }).n, 2);
   });
 });
@@ -113,7 +119,7 @@ describe("migrations", () => {
     const db = openDatabase(dbPath); // second open must not re-run migration 1
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all();
     assert.deepEqual(tables.map((t) => (t as { name: string }).name), ["messages", "repos", "sessions", "tasks"]);
-    assert.equal(db.pragma("user_version", { simple: true }), 2);
+    assert.equal(db.pragma("user_version", { simple: true }), 3);
     db.close();
   });
 });
@@ -151,6 +157,7 @@ describe("config", () => {
     assert.throws(() => loadConfig(env([{ ...ok, path: "relative/path" }])), /absolute/);
     assert.throws(() => loadConfig(env([{ ...ok, defaultAgent: "gpt" }])), /defaultAgent/);
     assert.throws(() => loadConfig(env([ok, ok])), /Duplicate/);
-    assert.throws(() => loadConfig({ AUTH_TOKEN: TOKEN, REPOS_CONFIG: "/nope/repos.json" }), /not found/);
+    // repos.json is optional now (repos can be added from the app).
+    assert.deepEqual(loadConfig({ AUTH_TOKEN: TOKEN, REPOS_CONFIG: "/nope/repos.json" }).repos, []);
   });
 });

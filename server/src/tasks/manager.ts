@@ -16,6 +16,7 @@
 import type { AgentName, Config, RepoConfig } from "../config.js";
 import { parseMention, type AgentRegistry } from "../agents/index.js";
 import { parseResult, RESULT_FORMAT_INSTRUCTIONS, type AgentQuestion } from "../agents/types.js";
+import type { RepoRegistry } from "../db/repos.js";
 import type { Store, Task, Message, TaskStatus } from "../db/store.js";
 import { OPEN_STATUSES } from "../db/store.js";
 import type { DemoTerminals } from "../demo.js";
@@ -52,6 +53,7 @@ interface ActiveRun {
 export interface ManagerDeps {
   config: Config;
   store: Store;
+  repos: RepoRegistry; // the live repo list (DB-backed; repos.json is only a seed)
   agents: AgentRegistry;
   notifier: Notifier;
   github: GitHub | null; // null when GITHUB_TOKEN isn't set
@@ -713,8 +715,8 @@ export class TaskManager {
   }
 
   repo(id: string): RepoConfig {
-    const repo = this.deps.config.repos.find((r) => r.id === id);
-    if (!repo) throw new TaskError(404, `No repo "${id}" in repos.json`);
+    const repo = this.deps.repos.get(id);
+    if (!repo) throw new TaskError(404, `No repo "${id}" (it may have been removed)`);
     return repo;
   }
 

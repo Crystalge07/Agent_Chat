@@ -198,6 +198,39 @@ nonisolated struct TaskEnvelope: Codable, Sendable {
     let task: AgentTask
 }
 
+// MARK: - Adding repos (New Conversation sheet)
+
+/// One row of "Your GitHub repos" (GET /github/repos).
+nonisolated struct GitHubRepo: Codable, Identifiable, Hashable, Sendable {
+    let fullName: String // "me/hope-drone"
+    let name: String
+    let owner: String
+    let description: String?
+    let `private`: Bool // backticks: `private` is a Swift keyword
+    let defaultBranch: String
+    let repoId: String? // set if it's already a conversation
+
+    var id: String { fullName }
+}
+
+/// One row of "On this Mac" (GET /local-repos).
+nonisolated struct LocalRepo: Codable, Identifiable, Hashable, Sendable {
+    let path: String
+    let name: String
+    let remote: String
+    let repoId: String?
+
+    var id: String { path }
+}
+
+/// POST /repos response.
+nonisolated struct AddRepoResult: Codable, Sendable {
+    let repoId: String
+    let cloned: Bool
+    let existing: Bool
+    let repo: Repo?
+}
+
 // MARK: - Diff (GET /tasks/:id/diff)
 
 nonisolated struct StructuredDiff: Codable, Sendable {
@@ -242,6 +275,8 @@ nonisolated enum ServerEvent: Sendable {
     case messageCreated(ChatMessage)
     case taskUpdated(AgentTask)
     case taskProgress(TaskProgress)
+    case cloneProgress(CloneProgress)
+    case reposChanged
     case other
 
     struct TaskProgress: Codable, Sendable {
@@ -250,6 +285,12 @@ nonisolated enum ServerEvent: Sendable {
         let agent: String
         let text: String
         let at: Double
+    }
+
+    struct CloneProgress: Codable, Sendable {
+        let cloneId: String
+        let phase: String // "Receiving objects"
+        let percent: Int
     }
 
     /// Decodes in two steps: first just `type`, then `data` as the matching type.
@@ -265,6 +306,10 @@ nonisolated enum ServerEvent: Sendable {
             return (try? decoder.decode(Body<AgentTask>.self, from: data)).map { .taskUpdated($0.data) }
         case "task.progress":
             return (try? decoder.decode(Body<TaskProgress>.self, from: data)).map { .taskProgress($0.data) }
+        case "repo.clone.progress":
+            return (try? decoder.decode(Body<CloneProgress>.self, from: data)).map { .cloneProgress($0.data) }
+        case "repos.changed":
+            return .reposChanged
         default:
             return .other
         }

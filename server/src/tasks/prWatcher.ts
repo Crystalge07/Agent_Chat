@@ -11,6 +11,7 @@
 // no longer merge cleanly, never the PR that merged first.
 
 import type { Config } from "../config.js";
+import type { RepoRegistry } from "../db/repos.js";
 import type { Store } from "../db/store.js";
 import { parseGitHubRemote, type GitHub } from "../github.js";
 import type { TaskManager } from "./manager.js";
@@ -22,6 +23,7 @@ export class PrWatcher {
   constructor(
     private readonly config: Config,
     private readonly store: Store,
+    private readonly repos: RepoRegistry,
     private readonly github: GitHub,
     private readonly manager: TaskManager,
   ) {}
@@ -37,7 +39,7 @@ export class PrWatcher {
   }
 
   async checkAll(): Promise<void> {
-    for (const repo of this.config.repos) await this.checkRepo(repo.id);
+    for (const repo of this.repos.list()) await this.checkRepo(repo.id);
   }
 
   /** Re-checks every open PR in one repo. Overlapping calls for the same repo are skipped. */
@@ -45,7 +47,7 @@ export class PrWatcher {
     if (this.checking.has(repoId)) return;
     this.checking.add(repoId);
     try {
-      const repo = this.config.repos.find((r) => r.id === repoId);
+      const repo = this.repos.get(repoId);
       const ref = repo && parseGitHubRemote(repo.remote);
       if (!repo || !ref) return;
 
@@ -68,7 +70,7 @@ export class PrWatcher {
 
   /** Maps a webhook's "owner/name" to our repo id. */
   repoIdForFullName(fullName: string): string | null {
-    const match = this.config.repos.find((r) => {
+    const match = this.repos.list().find((r) => {
       const ref = parseGitHubRemote(r.remote);
       return ref && `${ref.owner}/${ref.repo}`.toLowerCase() === fullName.toLowerCase();
     });

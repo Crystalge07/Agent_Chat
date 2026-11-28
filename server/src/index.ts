@@ -11,10 +11,12 @@ import { createAgents } from "./agents/index.js";
 import { createApp } from "./app.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { openDatabase } from "./db/index.js";
-import { syncRepos } from "./db/repos.js";
+import { RepoRegistry, syncRepos } from "./db/repos.js";
 import { Store } from "./db/store.js";
 import { DemoTerminals } from "./demo.js";
+import { setGitHubToken } from "./git.js";
 import { GitHub } from "./github.js";
+import { RepoAdder } from "./repos/adder.js";
 import { NoopNotifier, NtfyNotifier } from "./notifier.js";
 import { TaskLog } from "./taskLog.js";
 import { TaskManager } from "./tasks/manager.js";
@@ -24,14 +26,20 @@ function main(): void {
   const config = loadConfig();
 
   const db = openDatabase(config.dbPath);
+  // repos.json (if any) only seeds the list; repos added in the app live in the DB.
   syncRepos(db, config.repos);
-  console.log(`[db] ${config.dbPath} · ${config.repos.length} repo(s): ${config.repos.map((r) => r.id).join(", ")}`);
+  const registry = new RepoRegistry(db);
+  const repos = registry.list();
+  console.log(`[db] ${config.dbPath} · ${repos.length} repo(s): ${repos.map((r) => r.id).join(", ") || "(none yet: add one from the app)"}`);
 
   const store = new Store(db);
   const github = config.githubToken ? new GitHub(config.githubToken) : null;
+  // Lets git fetch/push/clone https://github.com remotes with GITHUB_TOKEN.
+  setGitHubToken(config.githubToken);
   const manager = new TaskManager({
     config,
     store,
+    repos: registry,
     agents: createAgents(config),
     notifier: config.ntfy ? new NtfyNotifier(config.ntfy.url, config.ntfy.topic) : new NoopNotifier(),
     github,
@@ -40,10 +48,11 @@ function main(): void {
   });
   manager.recoverAfterRestart();
 
-  const watcher = github ? new PrWatcher(config, store, github, manager) : null;
+  const watcher = github ? new PrWatcher(config, store, registry, github, manager) : null;
   watcher?.start();
 
-  const app = createApp({ db, config, store, manager, watcher });
+  const adder = new RepoAdder(config, registry, store, github);
+  const app = createApp({ db, config, store, manager, registry, adder, watcher });
 
   // `serve` adapts Hono (built on the web-standard Request/Response API) to
   // Node's own http server. The `ws` WebSocketServer in "noServer" mode lets

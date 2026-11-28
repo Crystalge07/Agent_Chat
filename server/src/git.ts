@@ -8,7 +8,7 @@
 //  - `push` refuses any branch that doesn't start with "agent/", so nothing
 //    can ever be pushed to main from this server.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -29,14 +29,38 @@ export class GitError extends Error {
   }
 }
 
+// ---------- GitHub HTTPS auth ----------
+//
+// Repos cloned from the app use https://github.com/... remotes, so fetch and
+// push need credentials. We hand git the GITHUB_TOKEN as an HTTP header via
+// GIT_CONFIG_* environment variables: it applies to this one command only,
+// is sent only to https://github.com/, is never written to .git/config, and
+// doesn't show up in `ps` (unlike a `-c` argument or a token in the URL).
+// SSH remotes (git@github.com:...) ignore it and use your SSH key as before.
+let githubAuthEnv: Record<string, string> = {};
+
+export function setGitHubToken(token: string | null): void {
+  githubAuthEnv = token
+    ? {
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+        GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+      }
+    : {};
+}
+
+function gitEnv(): NodeJS.ProcessEnv {
+  // Never let git stop and wait for input (editor, credentials prompt).
+  return { ...process.env, ...githubAuthEnv, GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true" };
+}
+
 /** Runs `git <args>` in `cwd` and returns stdout. Throws GitError on failure. */
 export async function git(cwd: string, args: string[]): Promise<string> {
   try {
     const { stdout } = await execFileAsync("git", args, {
       cwd,
       maxBuffer: 64 * 1024 * 1024, // diffs can be big
-      // Never let git stop and wait for input (editor, credentials prompt).
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true" },
+      env: gitEnv(),
     });
     return stdout;
   } catch (err) {
@@ -52,6 +76,72 @@ async function tryGit(cwd: string, args: string[]): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+// ---------- repos (adding from the app) ----------
+
+/** True if `dir` is a git checkout (has a .git folder, or a .git file for worktrees). */
+export function isGitRepo(dir: string): boolean {
+  return existsSync(path.join(dir, ".git"));
+}
+
+/** origin's URL, or "" if the repo has no origin remote. */
+export async function originUrl(repoPath: string): Promise<string> {
+  return (await tryGit(repoPath, ["remote", "get-url", "origin"]))?.trim() ?? "";
+}
+
+/**
+ * The repo's default branch: what origin's HEAD points at (set by clone),
+ * else the currently checked-out branch, else "main".
+ */
+export async function detectDefaultBranch(repoPath: string): Promise<string> {
+  const originHead = (await tryGit(repoPath, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]))?.trim();
+  if (originHead?.startsWith("origin/")) return originHead.slice("origin/".length);
+  const current = (await tryGit(repoPath, ["symbolic-ref", "--quiet", "--short", "HEAD"]))?.trim();
+  return current || "main";
+}
+
+export interface CloneProgress {
+  phase: string; // "Receiving objects", "Resolving deltas", …
+  percent: number; // 0–100 for this phase
+}
+
+/**
+ * `git clone` with live progress. git prints progress to stderr as lines
+ * like "Receiving objects:  45% (450/1000)", redrawn with \r, so we split
+ * on both \r and \n and parse each piece.
+ */
+export function cloneRepo(url: string, dest: string, onProgress: (p: CloneProgress) => void): Promise<void> {
+  mkdirSync(path.dirname(dest), { recursive: true });
+  return new Promise((resolve, reject) => {
+    // `--` ends option parsing, so a URL starting with "-" can't be read as a flag.
+    const child = spawn("git", ["clone", "--progress", "--", url, dest], { env: gitEnv(), stdio: ["ignore", "ignore", "pipe"] });
+    let tail = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      tail = (tail + text).slice(-2000);
+      for (const progress of parseCloneProgress(text)) onProgress(progress);
+    });
+    child.on("error", (err) => reject(new GitError(`git clone failed: ${err.message}`, "")));
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new GitError(`git clone failed: ${lastLines(tail)}`, tail));
+    });
+  });
+}
+
+/** Pulls "Receiving objects:  45% (450/1000)"-style updates out of a chunk of git's stderr. */
+export function parseCloneProgress(chunk: string): CloneProgress[] {
+  const updates: CloneProgress[] = [];
+  for (const piece of chunk.split(/[\r\n]/)) {
+    const match = /^(?:remote: )?([A-Za-z ]+):\s+(\d+)%/.exec(piece.trim());
+    if (match) updates.push({ phase: match[1]!.trim(), percent: Number(match[2]) });
+  }
+  return updates;
+}
+
+function lastLines(text: string): string {
+  return text.split(/[\r\n]/).map((l) => l.trim()).filter(Boolean).slice(-2).join(" ") || "unknown error";
 }
 
 // ---------- worktrees ----------

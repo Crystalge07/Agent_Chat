@@ -13,7 +13,9 @@ struct ConversationsView: View {
     @Environment(AppModel.self) private var model
     @State private var search = ""
     @State private var showSettings = false
-    @State private var showNewTask = false
+    @State private var showNewConversation = false
+    @State private var repoToDelete: Repo? // asks for confirmation before removing
+    @State private var deleteError: String?
 
     var body: some View {
         // `@Bindable` makes a binding ($model.path) to a property of an
@@ -25,17 +27,23 @@ struct ConversationsView: View {
                     setupPrompt
                 } else if let error = model.lastError, model.repos.isEmpty {
                     ContentUnavailableView("Can't load repos", systemImage: "wifi.exclamationmark", description: Text(error))
+                } else if model.repos.isEmpty {
+                    emptyPrompt
                 }
                 ForEach(filteredRepos) { repo in
                     NavigationLink(value: AppModel.Route.repo(repo.id)) {
                         ConversationRow(repo: repo, unread: model.isUnread(repo), muted: model.muted.contains(repo.id))
                     }
                     .swipeActions(edge: .trailing) {
-                        if let task = repo.statusTask, task.status == "running" || task.status == "queued" {
-                            Button("Stop", role: .destructive) { Task { await model.perform(.stop, on: task.id) } }
-                        }
-                        Button(model.muted.contains(repo.id) ? "Unmute" : "Mute") { model.toggleMute(repo.id) }
+                        // First button = what a full swipe does, like deleting a chat in Messages.
+                        // It only asks; the confirmation below does the removing.
+                        Button("Delete", systemImage: "trash", role: .destructive) { repoToDelete = repo }
+                        Button(model.muted.contains(repo.id) ? "Unmute" : "Mute", systemImage: model.muted.contains(repo.id) ? "bell" : "bell.slash") { model.toggleMute(repo.id) }
                             .tint(.indigo)
+                        if let task = repo.statusTask, task.status == "running" || task.status == "queued" {
+                            Button("Stop", systemImage: "stop.circle") { Task { await model.perform(.stop, on: task.id) } }
+                                .tint(.orange)
+                        }
                     }
                     .listRowInsets(EdgeInsets(top: 8, leading: 6, bottom: 8, trailing: Theme.screenPadding))
                     .alignmentGuide(.listRowSeparatorLeading) { _ in 6 + Theme.unreadDot + 6 + Theme.avatarList + 12 } // inset after the avatar
@@ -53,9 +61,9 @@ struct ConversationsView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showNewTask = true } label: { Image(systemName: "square.and.pencil") }
-                        .accessibilityLabel("New task")
-                        .disabled(model.repos.isEmpty)
+                    Button { showNewConversation = true } label: { Image(systemName: "square.and.pencil") }
+                        .accessibilityLabel("New conversation")
+                        .disabled(!model.isConfigured)
                 }
             }
             .navigationDestination(for: AppModel.Route.self) { route in
@@ -65,13 +73,39 @@ struct ConversationsView: View {
                 }
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(isPresented: $showNewTask) { NewTaskPicker() }
+            .sheet(isPresented: $showNewConversation) { NewConversationView() }
+            .confirmationDialog(
+                "Remove \(repoToDelete?.displayName ?? "this repo")?",
+                isPresented: Binding(get: { repoToDelete != nil }, set: { if !$0 { repoToDelete = nil } }),
+                titleVisibility: .visible,
+                presenting: repoToDelete
+            ) { repo in
+                Button("Remove Conversation", role: .destructive) { Task { deleteError = await model.removeRepo(repo.id) } }
+            } message: { _ in
+                Text("It disappears from this list. Files on your Mac aren't deleted, and adding the repo again brings its history back.")
+            }
+            .alert("Couldn't remove it", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(deleteError ?? "")
+            }
         }
     }
 
     private var filteredRepos: [Repo] {
         guard !search.isEmpty else { return model.repos }
         return model.repos.filter { $0.displayName.localizedCaseInsensitiveContains(search) || ($0.lastMessage?.text.localizedCaseInsensitiveContains(search) ?? false) }
+    }
+
+    /// Connected, but no repos yet: point at the compose button's sheet.
+    private var emptyPrompt: some View {
+        VStack(spacing: 12) {
+            ContentUnavailableView("No conversations yet", systemImage: "bubble.left.and.bubble.right", description: Text("Pick a repo from GitHub or your Mac to start texting your agents."))
+            Button("New Conversation") { showNewConversation = true }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+        }
+        .listRowSeparator(.hidden)
     }
 
     private var setupPrompt: some View {
@@ -128,31 +162,5 @@ struct ConversationRow: View {
         guard let last = repo.lastMessage else { return "No messages yet" }
         let who = last.author == "me" ? "You" : last.author == "system" ? "" : (Agent(rawValue: last.author)?.displayName ?? last.author)
         return who.isEmpty ? last.text : "\(who): \(last.text)"
-    }
-}
-
-/// Compose button → pick a repo → open its chat.
-struct NewTaskPicker: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List(model.repos) { repo in
-                Button {
-                    dismiss()
-                    model.path.append(AppModel.Route.repo(repo.id))
-                } label: {
-                    HStack {
-                        Avatar(initials: repo.initials, size: 36)
-                        Text(repo.displayName).foregroundStyle(.primary)
-                    }
-                }
-            }
-            .navigationTitle("New Task")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }
-        .presentationDetents([.medium])
     }
 }

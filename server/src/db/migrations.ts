@@ -87,6 +87,14 @@ const MIGRATIONS: string[] = [
   ALTER TABLE tasks ADD COLUMN error        TEXT;     -- last error message, when status = error
   ALTER TABLE tasks ADD COLUMN started_at   INTEGER;  -- when the current run started ("Running · 6m")
   `,
+
+  // --- 3: repos added from the app (not just repos.json) ---
+  `
+  ALTER TABLE repos ADD COLUMN source     TEXT NOT NULL DEFAULT 'config'; -- config | github | url | local
+  ALTER TABLE repos ADD COLUMN sort_order INTEGER;  -- position in repos.json; null for app-added repos
+  ALTER TABLE repos ADD COLUMN removed_at INTEGER;  -- swipe-to-delete hides the repo; history stays
+  ALTER TABLE repos ADD COLUMN created_at INTEGER;
+  `,
 ];
 
 /** Runs every migration this database hasn't run yet. Safe to call on every startup. */

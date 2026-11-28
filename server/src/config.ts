@@ -4,8 +4,9 @@
 //   1. Environment variables (from server/.env, loaded by Node's built-in
 //      `--env-file` flag; see the npm scripts in package.json). These hold
 //      secrets and machine-specific settings.
-//   2. repos.json: the list of git repos the agents may work on. Each repo
-//      becomes one "conversation" in the iOS app.
+//   2. repos.json (optional): repos to seed on startup. Each repo becomes
+//      one "conversation" in the iOS app. Repos can also be added from the
+//      app; the database is the source of truth (see db/repos.ts).
 //
 // We validate both up front and fail fast with a readable message. Crashing
 // at startup with "AUTH_TOKEN is missing" is much better than a confusing
@@ -31,7 +32,7 @@ export interface Config {
   authToken: string;
   dbPath: string; // absolute
   reposConfigPath: string; // absolute
-  repos: RepoConfig[];
+  repos: RepoConfig[]; // seed only; use RepoRegistry for the live list
   worktreesDir: string; // absolute; each task gets <worktreesDir>/<repoId>/<taskId>
   logsDir: string; // absolute; logs/<taskId>.log, read by `npm run watch`
   githubToken: string | null; // null = no PRs (tasks stop at "in_review" with a local diff)
@@ -45,6 +46,8 @@ export interface Config {
   // Optional: which Claude Code login the agent uses. Only needed if you keep
   // several Claude configs on this machine (CLAUDE_CONFIG_DIR).
   claudeConfigDir: string | null;
+  cloneDir: string; // where repos added from GitHub/URL get cloned (~/agentchat-repos)
+  localRepoDirs: string[]; // folders scanned for "On this Mac" (depth 2)
   cursorBin: string; // Cursor CLI binary name ("agent" per Cursor's docs)
   codexBin: string;
 }
@@ -113,6 +116,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     demoTerminals: env.DEMO_TERMINALS === "true" && process.platform === "darwin",
     demoTerminalAutocloseSeconds: nonNegativeInt(env, "DEMO_TERMINAL_AUTOCLOSE_SECONDS", 0),
     claudeConfigDir: parseClaudeConfigDir(env.CLAUDE_CONFIG_DIR),
+    cloneDir: expandHome(env.CLONE_DIR?.trim() || "~/agentchat-repos"),
+    // Comma-separated. Defaults to the usual places code lives on a Mac.
+    localRepoDirs: (env.LOCAL_REPO_DIRS?.trim() || "~/code,~/Downloads")
+      .split(",")
+      .map((d) => d.trim())
+      .filter(Boolean)
+      .map(expandHome),
     cursorBin: env.CURSOR_BIN?.trim() || "agent",
     codexBin: env.CODEX_BIN?.trim() || "codex",
   };
@@ -133,6 +143,13 @@ function parseClaudeConfigDir(raw: string | undefined): string | null {
     throw new ConfigError(`CLAUDE_CONFIG_DIR must be an absolute path (or empty), got "${value}"`);
   }
   return expanded;
+}
+
+/** "~/code" → "/Users/you/code". Relative paths resolve against server/. */
+function expandHome(value: string): string {
+  if (value === "~") return process.env.HOME ?? value;
+  if (value.startsWith("~/")) return path.join(process.env.HOME ?? "", value.slice(2));
+  return path.resolve(process.cwd(), value);
 }
 
 /** Empty or still the "replace-me" placeholder → treat as not configured. */
@@ -173,11 +190,8 @@ function parsePort(raw: string): number {
 
 /** Reads repos.json and checks every entry. Exported so tests can call it directly. */
 export function loadRepos(filePath: string): RepoConfig[] {
-  if (!existsSync(filePath)) {
-    throw new ConfigError(
-      `Repos config not found at ${filePath}. Copy server/repos.example.json to server/repos.json and edit it.`,
-    );
-  }
+  // Optional since repos can be added from the app. No file = no seed repos.
+  if (!existsSync(filePath)) return [];
 
   // `unknown` (not `any`) forces us to check the shape before using it.
   let parsed: unknown;

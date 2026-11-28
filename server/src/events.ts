@@ -15,7 +15,12 @@ export type ServerEvent =
   | { type: "task.updated"; data: Task }
   // Live "what the agent is doing right now". Not stored as a chat bubble;
   // the app shows it under the typing indicator.
-  | { type: "task.progress"; data: { taskId: string; repoId: string; agent: string; text: string; at: number } };
+  | { type: "task.progress"; data: { taskId: string; repoId: string; agent: string; text: string; at: number } }
+  // Live `git clone` progress for the "New Conversation" sheet. `cloneId` is
+  // chosen by the app when it calls POST /repos, so it knows which bar to move.
+  | { type: "repo.clone.progress"; data: { cloneId: string; phase: string; percent: number } }
+  // A repo was added or removed: the conversation list should refresh.
+  | { type: "repos.changed"; data: { at: number } };
 
 class EventBus {
   // EventEmitter warns past 10 listeners (a leak heuristic). Each open

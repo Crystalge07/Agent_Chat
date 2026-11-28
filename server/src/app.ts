@@ -9,8 +9,10 @@ import { Hono } from "hono";
 import { requireBearerToken } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/index.js";
+import type { RepoRegistry } from "./db/repos.js";
 import type { Store } from "./db/store.js";
-import { repoRoutes } from "./routes/repos.js";
+import type { RepoAdder } from "./repos/adder.js";
+import { repoRoutes, repoSearchRoutes } from "./routes/repos.js";
 import { taskRoutes } from "./routes/tasks.js";
 import { webhookRoutes } from "./routes/webhooks.js";
 import { TaskError, type TaskManager } from "./tasks/manager.js";
@@ -22,10 +24,12 @@ export interface AppDeps {
   config: Config;
   store: Store;
   manager: TaskManager;
+  registry: RepoRegistry;
+  adder: RepoAdder;
   watcher: PrWatcher | null;
 }
 
-export function createApp({ db, config, store, manager, watcher }: AppDeps): Hono {
+export function createApp({ db, config, store, manager, registry, adder, watcher }: AppDeps): Hono {
   const app = new Hono();
 
   // Public: a liveness check so you can confirm the server is up (from the
@@ -42,7 +46,8 @@ export function createApp({ db, config, store, manager, watcher }: AppDeps): Hon
   app.use("*", requireBearerToken(config.authToken));
 
   app.get("/ws", websocketHandler());
-  app.route("/repos", repoRoutes(db, config, store, manager));
+  app.route("/repos", repoRoutes(db, store, manager, registry, adder));
+  app.route("/", repoSearchRoutes(adder)); // GET /github/repos, GET /local-repos
   app.route("/tasks", taskRoutes(store, manager));
 
   // "Stop all" in the app's settings.

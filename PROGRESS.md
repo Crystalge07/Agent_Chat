@@ -18,6 +18,7 @@ M0–M7 code written in one pass (2026-11-28). Server tested with fake agents; i
 
 ## Log
 <!-- newest first: date · milestone · what got done · how to test · known issues -->
+- **2026-11-28 · Add repos from the app**: GET /github/repos, GET /local-repos, POST /repos ({github} | {url} | {path}), DELETE /repos/:id. Clones to ~/agentchat-repos with live progress over WS (`repo.clone.progress`), reuses existing local copies, detects the default branch. iOS: "New Conversation" sheet (search, GitHub, On this Mac, Paste URL, clone progress), swipe to delete with confirmation, empty state. Tests: 44 server tests pass; xcodebuild iOS build clean. Verified for real: listed 51 GitHub repos, reused ~/Downloads/agentchat-sandbox, cloned octocat/Hello-World with progress.
 - **2026-11-28 · iOS swipe-to-reply**: swipe right on a bubble in a repo chat → "Replying to…" bar above the composer; sending goes to that bubble's task (`POST /tasks/:id/messages`, same worktree/PR/Terminal window) instead of starting a new task. Disabled for merged/rejected tasks. VoiceOver: "Reply" action. Simulator build: succeeded, 0 warnings. Not yet tried on a device. The sent message doesn't show a quoted bubble (would need server-side reply metadata).
 - **2026-11-28 · Xcode setup**: template files removed; Info.plist keys added (build settings + `ios/AgentChat/AgentChat-Info.plist` for URL scheme/ATS); data types marked `nonisolated` for the project's MainActor default. `xcodebuild` simulator build: succeeded, 0 warnings. Widget extension not added yet.
 - **2026-11-28 · M0–M7 (one pass, per your request)**
@@ -34,4 +35,7 @@ M0–M7 code written in one pass (2026-11-28). Server tested with fake agents; i
 - Safe list (no prompt): file reads/edits inside the worktree, the repo's testCommand, read-only git/ls/cat/grep. Everything else → "Needs you" question. Claude loads only project settings (not ~/.claude) so personal allow rules can't bypass this.
 - Cursor runs without `--force` (that flag auto-approves everything).
 - Fix conflicts: the server starts the rebase, the agent resolves + `git rebase --continue`, the server finishes it if needed and force-pushes with lease.
+- Repos: the DB is the source of truth; repos.json is an optional seed. Deleting a repo in the app is a soft delete (hidden; tasks, history and files stay) and a repo removed in the app doesn't come back from repos.json on restart. Conversation list is ordered by latest activity, like Messages.
+- Git over HTTPS to github.com uses GITHUB_TOKEN via per-command GIT_CONFIG_* env (an extraheader): never written to .git/config, not visible in `ps`. SSH remotes are unaffected.
+- Allowed clone URLs: https://, ssh://, git@host:…, file:/// (tests). `git clone --` so a URL can't be read as an option; ext:: and other transports are refused.
 - Added deps beyond the PRD stack: `ws` (required by Hono's Node WebSocket support), dev: `typescript`, `tsx`, `@types/*`.
