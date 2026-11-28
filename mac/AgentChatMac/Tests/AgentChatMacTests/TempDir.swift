@@ -42,10 +42,10 @@ final class TempDir {
     }
 
     /// A folder that looks like the AgentChat project to the Mac app:
-    /// PRD.md, server/package.json, and server/.env with the given contents.
+    /// mac/build-app.sh, server/package.json, and server/.env with the given contents.
     static func agentChatProject(env: String) throws -> TempDir {
         let dir = try TempDir()
-        try dir.write("PRD.md", "# PRD\n")
+        try dir.write("mac/build-app.sh", "#!/bin/zsh\n")
         try dir.write("server/package.json", "{}\n")
         try dir.write("server/.env", env)
         return dir

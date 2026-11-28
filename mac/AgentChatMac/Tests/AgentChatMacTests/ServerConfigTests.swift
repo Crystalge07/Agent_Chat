@@ -141,12 +141,12 @@ struct ServerConfigTests {
 
 @Suite("ProjectLocator")
 struct ProjectLocatorTests {
-    @Test("recognizes the project by server/package.json + PRD.md")
+    @Test("recognizes the project by server/package.json + mac/build-app.sh")
     func isProject() throws {
         let project = try TempDir.agentChatProject(env: "")
         #expect(ProjectLocator.isProject(project.url))
         // Only one of the two marker files isn't enough.
-        try FileManager.default.removeItem(at: project.url.appendingPathComponent("PRD.md"))
+        try FileManager.default.removeItem(at: project.url.appendingPathComponent("mac/build-app.sh"))
         #expect(!ProjectLocator.isProject(project.url))
     }
 }

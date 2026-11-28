@@ -6,7 +6,7 @@
 #   ./mac/build-app.sh            build + install to /Applications
 #   ./mac/build-app.sh --no-install   build only (to mac/build/AgentChat.app)
 #
-# Why a script instead of an Xcode project: CLAUDE.md says we never generate
+# Why a script instead of an Xcode project: we never generate
 # .xcodeproj files by hand, and `swift build` only produces a bare executable.
 # A macOS .app is just a folder with a fixed layout, so we assemble it here:
 #

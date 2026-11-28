@@ -111,6 +111,8 @@ enum ProjectLocator {
     static func isProject(_ dir: URL) -> Bool {
         let fm = FileManager.default
         return fm.fileExists(atPath: dir.appendingPathComponent("server/package.json").path)
-            && fm.fileExists(atPath: dir.appendingPathComponent("PRD.md").path)
+            // mac/build-app.sh only exists in this repo, so a random Node
+            // project with a server/ folder isn't mistaken for AgentChat.
+            && fm.fileExists(atPath: dir.appendingPathComponent("mac/build-app.sh").path)
     }
 }

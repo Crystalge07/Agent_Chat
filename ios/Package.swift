@@ -6,7 +6,7 @@
 //     cd ios && swift test
 //
 // Why a separate Swift package instead of an Xcode test target: adding a test
-// target means editing the .xcodeproj, which we never do by hand (CLAUDE.md).
+// target means editing the .xcodeproj, which we never do by hand.
 // This package doesn't copy anything. It compiles the app's own source files
 // straight from ios/AgentChat/AgentChat, so the tests always check the code
 // the app ships. Nothing here changes the Xcode project or the app build.

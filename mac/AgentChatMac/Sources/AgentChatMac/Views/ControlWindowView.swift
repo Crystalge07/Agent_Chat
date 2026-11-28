@@ -279,7 +279,7 @@ enum FolderPicker {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.message = "Choose the agentchat folder (the one with server/ and PRD.md)."
+        panel.message = "Choose the agentchat folder (the one with server/ and mac/)."
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if ProjectLocator.isProject(url) {
@@ -287,7 +287,7 @@ enum FolderPicker {
         } else {
             let alert = NSAlert()
             alert.messageText = "That isn't the AgentChat folder"
-            alert.informativeText = "Pick the folder that contains server/package.json and PRD.md."
+            alert.informativeText = "Pick the folder that contains server/ and mac/."
             alert.runModal()
         }
     }
