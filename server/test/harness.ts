@@ -12,7 +12,7 @@ import type { AgentAdapter, AgentEvent, RunOptions } from "../src/agents/types.j
 import type { AgentName, Config, RepoConfig } from "../src/config.js";
 import { openDatabase, type Db } from "../src/db/index.js";
 import { RepoRegistry, syncRepos } from "../src/db/repos.js";
-import type { GitHubRepoSource } from "../src/github.js";
+import type { GitHubRepoSource, PullRequestApi } from "../src/github.js";
 import { RepoAdder } from "../src/repos/adder.js";
 import { Store } from "../src/db/store.js";
 import type { Notification, Notifier } from "../src/notifier.js";
@@ -61,7 +61,13 @@ export function makeGitRepo(): string {
   return dir;
 }
 
-export function makeHarness(repos: RepoConfig[], existingDb?: Db, overrides: Partial<Config> = {}, github: GitHubRepoSource | null = null) {
+export function makeHarness(
+  repos: RepoConfig[],
+  existingDb?: Db,
+  overrides: Partial<Config> = {},
+  github: GitHubRepoSource | null = null,
+  prApi: PullRequestApi | null = null, // a fake GitHub for the PR path (see taskflow.test.ts)
+) {
   const scratch = mkdtempSync(path.join(tmpdir(), "agentchat-"));
   const config: Config = {
     port: 0,
@@ -76,6 +82,8 @@ export function makeHarness(repos: RepoConfig[], existingDb?: Db, overrides: Par
     githubWebhookSecret: null,
     prPollSeconds: 180,
     maxConcurrentRuns: 3,
+    maxTurns: 200,
+    runTimeoutMs: 60 * 60_000,
     progressThrottleSeconds: 15,
     ntfy: null,
     demoTerminals: false,
@@ -99,7 +107,7 @@ export function makeHarness(repos: RepoConfig[], existingDb?: Db, overrides: Par
     repos: registry,
     agents: agents as AgentRegistry,
     notifier,
-    github: null,
+    github: prApi,
     log: new TaskLog(config.logsDir),
     demo: null,
   });

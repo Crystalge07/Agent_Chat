@@ -480,6 +480,25 @@ export function parseUnifiedDiff(raw: string): DiffFile[] {
   return files;
 }
 
+/** The commit the worktree's branch is on. */
+export async function headSha(cwd: string): Promise<string> {
+  return (await git(cwd, ["rev-parse", "HEAD"])).trim();
+}
+
+// Lines git writes into a file when a merge/rebase conflicts. "=======" is
+// left out on purpose: it's also a normal Markdown heading underline.
+const CONFLICT_MARKER = /^(<{7}|>{7})( |$)/;
+
+/**
+ * Files whose changes (committed or not, compared with main) still contain
+ * conflict markers. Used so a half-resolved conflict is never committed,
+ * pushed or shown as "Ready for review".
+ */
+export async function conflictMarkerFiles(cwd: string, defaultBranch: string): Promise<string[]> {
+  const diff = await structuredDiff(cwd, defaultBranch);
+  return diff.files.filter((f) => f.hunks.some((h) => h.lines.some((l) => l.type === "add" && CONFLICT_MARKER.test(l.text)))).map((f) => f.path);
+}
+
 /** A compact text diff for handing context to another agent (PRD 4.4). */
 export async function rawDiff(cwd: string, defaultBranch: string, maxChars: number): Promise<string> {
   await includeUntracked(cwd);

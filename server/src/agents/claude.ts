@@ -53,6 +53,9 @@ export class ClaudeAdapter implements AgentAdapter {
         // is still useful context, so it's appended by hand below.
         settingSources: [],
         systemPrompt: { type: "preset", preset: "claude_code", append: repoInstructions(opts.cwd) },
+        // Hard stop for a runaway agent (each turn = one model reply). The
+        // run then ends with an "error_max_turns" result → an error bubble.
+        maxTurns: this.config.maxTurns,
         // Bash runs inside the macOS/Linux sandbox (see sandboxFor below).
         sandbox: await sandboxFor(opts.cwd),
         // process.env minus server secrets and anything that would hijack the login (see claudeEnv.ts).

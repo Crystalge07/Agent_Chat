@@ -44,9 +44,23 @@ export interface PrState {
   state: "open" | "closed";
   merged: boolean;
   mergeable: MergeableState;
+  headSha: string; // the commit the PR's branch points at on GitHub
 }
 
-export class GitHub implements GitHubRepoSource {
+/**
+ * The PR operations the task manager and PR watcher use. An interface (not
+ * the GitHub class itself) so tests can swap in a fake and exercise the
+ * whole push → PR → merge/reject path without the real API.
+ */
+export interface PullRequestApi {
+  openPr(ref: RepoRef, opts: { branch: string; base: string; title: string; body: string }): Promise<{ number: number; url: string }>;
+  getPr(ref: RepoRef, number: number): Promise<PrState>;
+  mergePr(ref: RepoRef, number: number, title: string, expectedHeadSha: string): Promise<void>;
+  closePr(ref: RepoRef, number: number): Promise<void>;
+  deleteBranch(ref: RepoRef, branch: string): Promise<void>;
+}
+
+export class GitHub implements GitHubRepoSource, PullRequestApi {
   private octokit: Octokit;
   // The repo list barely changes; cache it so typing in the search box
   // doesn't hit GitHub's API on every keystroke.
@@ -98,20 +112,26 @@ export class GitHub implements GitHubRepoSource {
   async getPr(ref: RepoRef, number: number): Promise<PrState> {
     for (let attempt = 0; attempt < 5; attempt++) {
       const { data } = await this.octokit.rest.pulls.get({ ...ref, pull_number: number });
+      const headSha = data.head.sha;
       if (data.merged || data.state === "closed") {
-        return { state: data.state as "open" | "closed", merged: data.merged, mergeable: "unknown" };
+        return { state: data.state as "open" | "closed", merged: data.merged, mergeable: "unknown", headSha };
       }
       if (data.mergeable !== null) {
-        return { state: "open", merged: false, mergeable: data.mergeable ? "clean" : "conflicting" };
+        return { state: "open", merged: false, mergeable: data.mergeable ? "clean" : "conflicting", headSha };
       }
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
-    return { state: "open", merged: false, mergeable: "unknown" };
+    const { data } = await this.octokit.rest.pulls.get({ ...ref, pull_number: number });
+    return { state: "open", merged: false, mergeable: "unknown", headSha: data.head.sha };
   }
 
-  /** Squash-merges (PRD default). Only ever called from my Merge tap. */
-  async mergePr(ref: RepoRef, number: number, title: string): Promise<void> {
-    await this.octokit.rest.pulls.merge({ ...ref, pull_number: number, merge_method: "squash", commit_title: `${title} (#${number})` });
+  /**
+   * Squash-merges (PRD default). Only ever called from my Merge tap.
+   * `sha` makes GitHub refuse the merge if the branch moved after we checked
+   * it, so what gets merged is exactly the commit I reviewed.
+   */
+  async mergePr(ref: RepoRef, number: number, title: string, expectedHeadSha: string): Promise<void> {
+    await this.octokit.rest.pulls.merge({ ...ref, pull_number: number, merge_method: "squash", commit_title: `${title} (#${number})`, sha: expectedHeadSha });
   }
 
   async closePr(ref: RepoRef, number: number): Promise<void> {

@@ -13,6 +13,7 @@
 //  - At most MAX_CONCURRENT_RUNS agent runs at once across all repos. Extra
 //    runs wait in one global FIFO queue and show their position in the app.
 
+import { existsSync } from "node:fs";
 import type { AgentName, Config, RepoConfig } from "../config.js";
 import { parseMention, type AgentRegistry } from "../agents/index.js";
 import { parseResult, RESULT_FORMAT_INSTRUCTIONS, type AgentQuestion } from "../agents/types.js";
@@ -22,7 +23,7 @@ import { OPEN_STATUSES } from "../db/store.js";
 import type { DemoTerminals } from "../demo.js";
 import { bus } from "../events.js";
 import * as gitOps from "../git.js";
-import { parseGitHubRemote, type GitHub } from "../github.js";
+import { parseGitHubRemote, type PullRequestApi } from "../github.js";
 import type { Notifier } from "../notifier.js";
 import type { TaskLog } from "../taskLog.js";
 
@@ -48,7 +49,16 @@ interface RunRequest {
 interface ActiveRun {
   agent: AgentName;
   controller: AbortController;
+  // Settles when the run (including commit/push/PR and cleanup) is fully
+  // over. Reject waits on it so it never races a run that's still publishing.
+  done: Promise<void>;
+  // Set when the watchdog stopped the run for taking too long, so the task
+  // ends as an error ("ran too long") instead of a plain "stopped".
+  timedOut: boolean;
 }
+
+/** Thrown inside a run when Stop/Reject/timeout aborted it mid-publish. */
+class RunAborted extends Error {}
 
 export interface ManagerDeps {
   config: Config;
@@ -56,7 +66,7 @@ export interface ManagerDeps {
   repos: RepoRegistry; // the live repo list (DB-backed; repos.json is only a seed)
   agents: AgentRegistry;
   notifier: Notifier;
-  github: GitHub | null; // null when GITHUB_TOKEN isn't set
+  github: PullRequestApi | null; // null when GITHUB_TOKEN isn't set
   log: TaskLog;
   demo: DemoTerminals | null; // null unless DEMO_TERMINALS=true on macOS
 }
@@ -65,8 +75,12 @@ export class TaskManager {
   private readonly globalQueue: RunRequest[] = [];
   private readonly taskQueues = new Map<string, RunRequest[]>(); // per-task waiting line
   private readonly active = new Map<string, ActiveRun>(); // taskId → running run
-  // Questions waiting for my reply: taskId → function that hands the reply to the agent.
-  private readonly pendingAnswers = new Map<string, (reply: string) => void>();
+  // Questions waiting for my reply, oldest first: taskId → functions that
+  // hand a reply to the agent. A list, not one slot: Claude can ask two
+  // things at once (e.g. two subagents both need a permission), and with a
+  // single slot the second question overwrote the first, which then waited
+  // forever while holding a run slot.
+  private readonly pendingAnswers = new Map<string, Array<(reply: string) => void>>();
   private readonly lastProgressSaved = new Map<string, number>();
   private readonly warnedOverlaps = new Set<string>();
 
@@ -108,12 +122,14 @@ export class TaskManager {
     }
     const message = this.post({ repoId: task.repoId, taskId, author: "me", kind: "text", text });
 
-    // 1) The agent is waiting on me: this message is the answer.
-    const answer = this.pendingAnswers.get(taskId);
-    if (answer) {
-      this.pendingAnswers.delete(taskId);
+    // 1) The agent is waiting on me: this message answers the oldest open question.
+    const waiting = this.pendingAnswers.get(taskId);
+    if (waiting?.length) {
+      const answer = waiting.shift()!;
+      if (waiting.length === 0) this.pendingAnswers.delete(taskId);
       this.deps.log.write(taskId, { type: "answer", text });
-      this.setTask(taskId, { status: "running" });
+      // Still "Needs you" while more questions are open.
+      this.setTask(taskId, { status: waiting.length > 0 ? "waiting_on_user" : "running" });
       answer(text);
       return { message, task: this.store.getTask(taskId)! };
     }
@@ -136,10 +152,9 @@ export class TaskManager {
 
     const run = this.active.get(taskId);
     if (run) {
-      // Unblock an agent waiting on a question, then abort it. execute()
-      // notices the abort and marks the task "stopped".
-      this.pendingAnswers.get(taskId)?.("Stopped by the user.");
-      this.pendingAnswers.delete(taskId);
+      // Unblock an agent waiting on questions, then abort it. execute()
+      // notices the abort (even mid commit/push/PR) and marks the task "stopped".
+      this.releaseQuestions(taskId, "Stopped by the user.");
       run.controller.abort();
     } else if (task.status === "queued") {
       this.markStopped(taskId);
@@ -168,13 +183,28 @@ export class TaskManager {
     const pr = await github.getPr(ref, task.prNumber);
     if (pr.merged) return this.completeMerged(task, "Already merged on GitHub.");
     if (pr.state === "closed") throw new TaskError(409, "The PR was closed on GitHub.");
+    // Only "Ready for review" can merge. A stopped, failed or conflicted task
+    // may have local work that never reached the PR, so what I reviewed in
+    // the app isn't what GitHub would merge.
+    if (task.status !== "in_review") {
+      throw new TaskError(409, `Only a task that's ready for review can be merged (this one is ${task.status.replace(/_/g, " ")}).`);
+    }
     if (pr.mergeable === "conflicting") {
       await this.flagConflicted(task, "Can't merge yet");
       throw new TaskError(409, "The PR conflicts with main. Tap Fix conflicts.");
     }
+    // The app's diff comes from the local worktree; the merge takes GitHub's
+    // branch. They must be the same commit, or I'd merge code I never saw.
+    if (task.worktreePath && existsSync(task.worktreePath)) {
+      const local = await gitOps.headSha(task.worktreePath);
+      if (local !== pr.headSha) {
+        throw new TaskError(409, "The PR on GitHub doesn't match the changes you reviewed. Tap Keep going to republish, or check the PR on GitHub.");
+      }
+    }
 
     try {
-      await github.mergePr(ref, task.prNumber, task.title);
+      // Passing the head commit makes GitHub refuse if the branch moves now.
+      await github.mergePr(ref, task.prNumber, task.title, pr.headSha);
     } catch (err) {
       throw new TaskError(502, `GitHub refused the merge: ${(err as Error).message}`);
     }
@@ -184,9 +214,15 @@ export class TaskManager {
 
   /** POST /tasks/:id/reject: close the PR, delete the branch + worktree (PRD 4.7). */
   async reject(taskId: string): Promise<Task> {
+    const before = this.task(taskId);
+    const repo = this.repo(before.repoId);
+    const run = this.active.get(taskId);
+    if (run || before.status === "queued") await this.stop(taskId);
+    // Wait for a running publish to wind down. Otherwise it could open a PR
+    // or push a branch *after* we closed/deleted them here.
+    if (run) await run.done;
+    // Re-read: the run may have opened the PR while we waited.
     const task = this.task(taskId);
-    const repo = this.repo(task.repoId);
-    if (this.active.has(taskId) || task.status === "queued") await this.stop(taskId);
 
     if (task.prNumber && this.deps.github) {
       const { github, ref } = this.githubFor(repo);
@@ -246,11 +282,12 @@ export class TaskManager {
   private pump(): void {
     while (this.active.size < this.deps.config.maxConcurrentRuns && this.globalQueue.length > 0) {
       const req = this.globalQueue.shift()!;
-      const controller = new AbortController();
-      this.active.set(req.taskId, { agent: req.agent, controller });
+      const run: ActiveRun = { agent: req.agent, controller: new AbortController(), done: Promise.resolve(), timedOut: false };
+      this.active.set(req.taskId, run);
       // Not awaited on purpose: runs happen in the background while pump
-      // keeps starting others. execute() catches its own errors.
-      void this.execute(req, controller).finally(() => this.afterRun(req.taskId));
+      // keeps starting others. execute() catches its own errors. `done` is
+      // kept so Reject can wait for this exact run to finish.
+      run.done = this.execute(req, run).finally(() => this.afterRun(req.taskId));
     }
     this.refreshQueuePositions();
   }
@@ -277,10 +314,12 @@ export class TaskManager {
   // Running an agent
   // =====================================================================
 
-  private async execute(req: RunRequest, controller: AbortController): Promise<void> {
+  private async execute(req: RunRequest, run: ActiveRun): Promise<void> {
+    const { controller } = run;
     const adapter = this.deps.agents[req.agent];
     let task = this.task(req.taskId);
     const repo = this.repo(task.repoId);
+    const watchdog = this.startWatchdog(task.id, run);
 
     try {
       task = this.setTask(task.id, { status: "running", activeAgent: req.agent, queuePosition: null, startedAt: Date.now(), error: null });
@@ -294,7 +333,7 @@ export class TaskManager {
         const fixPrompt = await this.prepareFix(task, repo);
         if (fixPrompt === null) {
           // Rebased cleanly on its own (main moved again); no agent needed.
-          await this.finishRun(task.id, repo, req.agent, task.summary ?? "Rebased onto the latest main.");
+          await this.finishRun(task.id, repo, req.agent, task.summary ?? "Rebased onto the latest main.", controller.signal);
           return;
         }
         prompt = fixPrompt;
@@ -328,21 +367,64 @@ export class TaskManager {
       }
 
       if (controller.signal.aborted) {
-        this.markStopped(task.id);
+        this.endAbortedRun(task.id, req.agent, run);
         return;
       }
       // Only a run that explicitly reported "done" gets committed/pushed/PR'd.
       // If the stream just ended (crash, killed process), that's an error:
       // never ship whatever happens to be sitting in the worktree.
       if (finalSummary === null) throw new Error(`${adapter.displayName} stopped without reporting a result.`);
-      await this.finishRun(task.id, repo, req.agent, finalSummary);
+      await this.finishRun(task.id, repo, req.agent, finalSummary, controller.signal);
     } catch (err) {
       if (controller.signal.aborted) {
-        this.markStopped(task.id);
+        this.endAbortedRun(task.id, req.agent, run);
         return;
       }
       this.failTask(task.id, req.agent, (err as Error).message);
+    } finally {
+      clearInterval(watchdog);
     }
+  }
+
+  /** A run that was aborted: "stopped" if I tapped Stop, an error if it ran too long. */
+  private endAbortedRun(taskId: string, agent: AgentName, run: ActiveRun): void {
+    if (!run.timedOut) return this.markStopped(taskId);
+    const minutes = Math.round(this.deps.config.runTimeoutMs / 60_000);
+    this.failTask(taskId, agent, `Stopped after ${minutes} minute(s) of work (RUN_TIMEOUT_MINUTES). Send a message to continue where it left off.`);
+  }
+
+  /**
+   * Stops a run that has been *working* longer than RUN_TIMEOUT_MINUTES, so
+   * a looping agent can't burn usage (and hold a run slot) forever. Time
+   * spent waiting for my answer doesn't count: a question can sit overnight.
+   */
+  private startWatchdog(taskId: string, run: ActiveRun): NodeJS.Timeout {
+    const limit = this.deps.config.runTimeoutMs;
+    let worked = 0;
+    let last = Date.now();
+    const timer = setInterval(
+      () => {
+        const now = Date.now();
+        if (!this.pendingAnswers.get(taskId)?.length) worked += now - last;
+        last = now;
+        if (worked >= limit && !run.controller.signal.aborted) {
+          run.timedOut = true;
+          this.releaseQuestions(taskId, "Stopped: the run took too long.");
+          run.controller.abort();
+        }
+      },
+      // Check often enough to be roughly on time, without busy-looping.
+      Math.min(5_000, Math.max(10, limit / 4)),
+    );
+    timer.unref(); // never keeps the process alive on shutdown
+    return timer;
+  }
+
+  /** Answers every open question for a task (used by Stop and the watchdog). */
+  private releaseQuestions(taskId: string, reply: string): void {
+    const waiting = this.pendingAnswers.get(taskId) ?? [];
+    this.pendingAnswers.delete(taskId);
+    for (const answer of waiting) answer(reply);
   }
 
   /** Creates the task's worktree + branch the first time it runs. */
@@ -378,7 +460,11 @@ export class TaskManager {
     this.setTask(taskId, { status: "waiting_on_user" });
     this.deps.log.write(taskId, { type: "question", agent, text: question.text });
     void this.deps.notifier.send({ kind: "needs_you", taskId, title: `${displayName(agent)} needs you · ${this.repo(task.repoId).displayName}`, body: question.text });
-    return new Promise((resolve) => this.pendingAnswers.set(taskId, resolve));
+    return new Promise((resolve) => {
+      const waiting = this.pendingAnswers.get(taskId) ?? [];
+      waiting.push(resolve);
+      this.pendingAnswers.set(taskId, waiting);
+    });
   }
 
   /**
@@ -402,7 +488,14 @@ export class TaskManager {
   // After the agent finishes: commit → rebase → push → PR (PRD 4.7)
   // =====================================================================
 
-  private async finishRun(taskId: string, repo: RepoConfig, agent: AgentName, resultText: string): Promise<void> {
+  private async finishRun(taskId: string, repo: RepoConfig, agent: AgentName, resultText: string, signal: AbortSignal): Promise<void> {
+    // Stop/Reject can arrive while we're committing or talking to GitHub.
+    // Check before every step that changes something outside this process,
+    // so a stopped task never pushes or opens a PR afterwards.
+    const checkpoint = () => {
+      if (signal.aborted) throw new RunAborted();
+    };
+    checkpoint();
     let task = this.task(taskId);
     const cwd = task.worktreePath!;
     const parsed = parseResult(resultText);
@@ -410,11 +503,19 @@ export class TaskManager {
 
     // 1) A Fix-conflicts run may leave the rebase mid-way (e.g. the agent
     //    resolved files but its sandbox couldn't run `git rebase --continue`).
-    const stillConflicted = await this.completeRebaseIfPossible(cwd);
+    const stillConflicted = await this.completeRebaseIfPossible(cwd, repo.defaultBranch);
     if (stillConflicted) {
       await this.flagConflicted(task, "The agent couldn't finish resolving", stillConflicted);
       return;
     }
+
+    // 1b) Never commit or publish leftover conflict markers (<<<<<<< / >>>>>>>).
+    const markers = await gitOps.conflictMarkerFiles(cwd, repo.defaultBranch);
+    if (markers.length > 0) {
+      await this.flagConflicted(task, "Conflict markers are still in", markers);
+      return;
+    }
+    checkpoint();
 
     // 2) Commit whatever the agent left uncommitted, using its PR title.
     //    Secret-looking new files (.env, keys) are held back; say so.
@@ -440,11 +541,14 @@ export class TaskManager {
 
     // 4) Rebase onto the latest main before the PR opens. Conflicts don't
     //    stop the PR from opening; GitHub just shows it as conflicting.
+    checkpoint();
     const rebase = await gitOps.rebaseOntoDefault(cwd, repo.defaultBranch, { leaveConflicts: false });
     if (rebase.ok) task = this.setTask(taskId, { baseSha: rebase.baseSha });
 
     // 5) Push + open (or update) the PR.
-    task = await this.publishPr(task, repo, parsed.summary, diff.files.map((f) => f.path), parsed.tests);
+    checkpoint();
+    task = await this.publishPr(task, repo, parsed.summary, diff.files.map((f) => f.path), parsed.tests, checkpoint);
+    checkpoint();
 
     if (!rebase.ok) {
       this.postResult(task, agent, parsed.summary, {});
@@ -465,12 +569,13 @@ export class TaskManager {
   }
 
   /** Pushes the branch and opens/updates the PR. No-op without GitHub. */
-  private async publishPr(task: Task, repo: RepoConfig, summary: string, files: string[], tests: string | null): Promise<Task> {
+  private async publishPr(task: Task, repo: RepoConfig, summary: string, files: string[], tests: string | null, checkpoint: () => void): Promise<Task> {
     const ref = parseGitHubRemote(repo.remote);
     if (!this.deps.github || !ref || !task.branch) return task;
     if (!(await gitOps.hasRemote(task.worktreePath!))) return task;
 
     await gitOps.pushBranch(task.worktreePath!, task.branch);
+    checkpoint(); // stopped during the push: don't open a PR
     const body = [
       summary,
       "",
@@ -525,15 +630,44 @@ export class TaskManager {
    */
   private async prepareFix(task: Task, repo: RepoConfig): Promise<string | null> {
     const cwd = task.worktreePath!;
+    const tests = repo.testCommand ? `Rerun the tests with \`${repo.testCommand}\`.` : `Rerun the tests.`;
+
+    // a) An earlier fix attempt left the rebase paused. NEVER commit in this
+    //    state: `git add -A` would stage the conflict markers and the
+    //    server would ship them. Pick the rebase up where it stopped.
+    if (gitOps.isRebaseInProgress(cwd, await gitOps.gitDirOf(cwd))) {
+      const files = await this.completeRebaseIfPossible(cwd, repo.defaultBranch);
+      if (files === null) return null; // finished on its own
+      return [
+        `A rebase of this branch onto the latest ${repo.defaultBranch} is in progress in this directory and is still unresolved in: ${describeFiles(files)}.`,
+        `Resolve the conflicts in those files (remove every <<<<<<< / ======= / >>>>>>> marker), keeping both intents where possible.`,
+        `Then \`git add\` the resolved files and run \`git rebase --continue\` (repeat if more conflicts come up) until the rebase finishes.`,
+        tests,
+        `Explain what you changed.`,
+      ].join(" ");
+    }
+
+    // b) Markers left in the files (committed or not) by an earlier attempt:
+    //    fix those first; finishRun rebases afterwards.
+    const markers = await gitOps.conflictMarkerFiles(cwd, repo.defaultBranch);
+    if (markers.length > 0) {
+      return [
+        `These files still contain merge-conflict markers (<<<<<<< / ======= / >>>>>>>): ${describeFiles(markers)}.`,
+        `Resolve each conflict by editing the file, keeping both intents where possible, and remove every marker.`,
+        tests,
+        `Explain what you changed.`,
+      ].join(" ");
+    }
+
+    // c) The normal case: commit, start the rebase, stop on conflicts.
     await this.commitAndReport(task, task.title);
     const rebase = await gitOps.rebaseOntoDefault(cwd, repo.defaultBranch, { leaveConflicts: true });
     if (rebase.ok) return null;
-    const files = rebase.conflicts.join(", ");
     return [
-      `A rebase of this branch onto the latest ${repo.defaultBranch} is in progress in this directory and stopped on conflicts in: ${files}.`,
+      `A rebase of this branch onto the latest ${repo.defaultBranch} is in progress in this directory and stopped on conflicts in: ${describeFiles(rebase.conflicts)}.`,
       `Resolve the conflicts in those files, keeping both intents where possible.`,
       `Then \`git add\` the resolved files and run \`git rebase --continue\` (repeat if more conflicts come up) until the rebase finishes.`,
-      repo.testCommand ? `Rerun the tests with \`${repo.testCommand}\`.` : `Rerun the tests.`,
+      tests,
       `Explain what you changed.`,
     ].join(" ");
   }
@@ -542,11 +676,15 @@ export class TaskManager {
    * If a rebase is paused: continue it when no files are still conflicted.
    * Returns the conflicted files if it can't, or null when the tree is clean.
    */
-  private async completeRebaseIfPossible(cwd: string): Promise<string[] | null> {
+  private async completeRebaseIfPossible(cwd: string, defaultBranch: string): Promise<string[] | null> {
     const gitDir = await gitOps.gitDirOf(cwd);
     for (let step = 0; step < 50 && gitOps.isRebaseInProgress(cwd, gitDir); step++) {
       const conflicts = await gitOps.conflictedFiles(cwd);
       if (conflicts.length > 0) return conflicts;
+      // "Resolved" in git's eyes (git add'ed) but markers still in the file:
+      // continuing would commit them, so stop here and report those files.
+      const markers = await gitOps.conflictMarkerFiles(cwd, defaultBranch);
+      if (markers.length > 0) return markers;
       await gitOps.git(cwd, ["add", "-A"]);
       try {
         await gitOps.git(cwd, ["rebase", "--continue"]);
@@ -739,6 +877,11 @@ export class TaskManager {
   isActive(taskId: string): boolean {
     return this.active.has(taskId);
   }
+}
+
+/** "flight.py, nav.py" for a prompt; a hint instead of an empty list. */
+function describeFiles(files: string[]): string {
+  return files.length > 0 ? files.join(", ") : "(git didn't list the files; run `git status` to see them)";
 }
 
 /** "Claude" for "claude", etc. */

@@ -13,7 +13,7 @@
 import type { Config } from "../config.js";
 import type { RepoRegistry } from "../db/repos.js";
 import type { Store } from "../db/store.js";
-import { parseGitHubRemote, type GitHub } from "../github.js";
+import { parseGitHubRemote, type PullRequestApi } from "../github.js";
 import type { TaskManager } from "./manager.js";
 
 export class PrWatcher {
@@ -24,7 +24,7 @@ export class PrWatcher {
     private readonly config: Config,
     private readonly store: Store,
     private readonly repos: RepoRegistry,
-    private readonly github: GitHub,
+    private readonly github: PullRequestApi,
     private readonly manager: TaskManager,
   ) {}
 

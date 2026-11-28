@@ -39,6 +39,11 @@ export interface Config {
   githubWebhookSecret: string | null; // null = webhook endpoint disabled (laptop mode polls)
   prPollSeconds: number;
   maxConcurrentRuns: number;
+  // Runaway guards. maxTurns: Claude stops after this many model replies.
+  // runTimeoutMs: any agent is stopped (as an error) after working this long;
+  // time spent waiting for my answer doesn't count.
+  maxTurns: number;
+  runTimeoutMs: number;
   progressThrottleSeconds: number;
   ntfy: { url: string; topic: string } | null; // null = notifications off
   demoTerminals: boolean;
@@ -111,6 +116,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     githubWebhookSecret: optionalSecret(env.GITHUB_WEBHOOK_SECRET),
     prPollSeconds: positiveInt(env, "PR_POLL_SECONDS", 180),
     maxConcurrentRuns: positiveInt(env, "MAX_CONCURRENT_RUNS", 3),
+    maxTurns: positiveInt(env, "MAX_TURNS", 200),
+    runTimeoutMs: positiveInt(env, "RUN_TIMEOUT_MINUTES", 60) * 60_000,
     progressThrottleSeconds: positiveInt(env, "PROGRESS_THROTTLE_SECONDS", 15),
     ntfy: optionalSecret(env.NTFY_TOPIC)
       ? { url: (env.NTFY_URL ?? "https://ntfy.sh").replace(/\/$/, ""), topic: env.NTFY_TOPIC!.trim() }
