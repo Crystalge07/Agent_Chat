@@ -19,3 +19,6 @@ ios/**/DerivedData/
 
 # macOS
 .DS_Store
+
+# Mac app bundle (made by mac/build-app.sh)
+mac/build/
