@@ -19,11 +19,9 @@ struct SettingsView: View {
     @State private var token = ""
     @State private var testResult: String?
     @State private var testing = false
-
-    // Which text field has the keyboard. Lets a tap anywhere on a row
-    // focus that row's field, not just a tap on the text itself.
-    @FocusState private var focusedField: Field?
-    private enum Field { case serverURL, token }
+    // Load the saved values into the fields only once. onAppear can fire again
+    // (e.g. after another sheet closes), and re-copying would wipe what you typed.
+    @State private var loadedSaved = false
 
     var body: some View {
         NavigationStack {
@@ -38,13 +36,13 @@ struct SettingsView: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .focused($focusedField, equals: .serverURL)
-                        .tapToFocusWholeRow { focusedField = .serverURL }
+                        // No gestures, overlays or bindings that rewrite the text:
+                        // an .onTapGesture here swallowed every tap, so the native
+                        // cursor placement and selection never ran. Trimming and
+                        // validation happen only in save() and test().
                     SecureField("Token", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .focused($focusedField, equals: .token)
-                        .tapToFocusWholeRow { focusedField = .token }
                     Button {
                         Task { await test() }
                     } label: {
@@ -111,6 +109,8 @@ struct SettingsView: View {
                 }
             }
             .onAppear {
+                guard !loadedSaved else { return }
+                loadedSaved = true
                 serverURL = model.serverURL
                 token = model.token
             }
@@ -139,16 +139,5 @@ struct SettingsView: View {
         } catch {
             testResult = error.localizedDescription
         }
-    }
-}
-
-private extension View {
-    /// Stretches the field across the row and makes that whole area tappable.
-    /// `contentShape` matters: without it, the empty space beside the text
-    /// isn't hit-testable, so taps there would do nothing.
-    func tapToFocusWholeRow(_ focus: @escaping () -> Void) -> some View {
-        frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: focus)
     }
 }
