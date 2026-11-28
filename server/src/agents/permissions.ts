@@ -4,13 +4,39 @@
 // Anything else is forwarded to me as a question instead of auto-approved."
 // This file is that safe list. Everything not on it goes to my phone.
 
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-/** True if `target` (absolute or relative to cwd) is inside the worktree. */
+/**
+ * True if `target` (absolute or relative to cwd) is inside the worktree.
+ * Compares REAL paths (symlinks followed): a repo can contain a link like
+ * `keys -> ~/.ssh`, and "keys/id_ed25519" looks inside the worktree by name
+ * while the file it opens is not.
+ */
 export function isInside(cwd: string, target: string): boolean {
-  const resolved = path.resolve(cwd, target);
-  const rel = path.relative(cwd, resolved);
+  const root = realPathOf(cwd);
+  const resolved = realPathOf(path.resolve(cwd, target));
+  const rel = path.relative(root, resolved);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * The real path of `p`. A file that doesn't exist yet (Write creating it)
+ * has no real path, so resolve its nearest existing parent folder and add
+ * the rest back on: a new file under a linked folder is still caught.
+ */
+function realPathOf(p: string): string {
+  let existing = p;
+  const rest: string[] = [];
+  while (!existsSync(existing) && path.dirname(existing) !== existing) {
+    rest.unshift(path.basename(existing));
+    existing = path.dirname(existing);
+  }
+  try {
+    return path.join(realpathSync(existing), ...rest);
+  } catch {
+    return p;
+  }
 }
 
 // Characters that let one "command" smuggle in another: chaining (; && ||),

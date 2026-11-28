@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { parseMention } from "../src/agents/index.js";
@@ -243,6 +243,42 @@ describe("helpers", () => {
     assert.ok(isInside("/w/t1", "/w/t1/src/a.py"));
     assert.ok(!isInside("/w/t1", "/w/t2/a.py"));
     assert.ok(!isInside("/w/t1", "../t2/a.py"));
+  });
+
+  it("doesn't let a symlink inside the worktree reach outside it", () => {
+    const wt = makeGitRepo();
+    const outside = makeGitRepo();
+    symlinkSync(outside, path.join(wt, "keys"));
+    assert.ok(!isInside(wt, "keys/secret")); // existing-looking file through the link
+    assert.ok(!isInside(wt, "keys/new/file.txt")); // a new file under the link
+    assert.ok(isInside(wt, "src/new.py")); // normal new files still fine
+  });
+
+  it("starts a fresh session (with the task's history) when the saved one can't be resumed", async () => {
+    const h = makeHarness([repoConfig(makeGitRepo())]);
+    h.agents.claude.script = async function* (opts) {
+      writeFileSync(path.join(opts.cwd, "flight.py"), "ALTITUDE = 25\n");
+      yield { type: "session", sessionId: "sess-old" };
+      yield { type: "done", summary: RESULT };
+    };
+    const res = await h.app.request("/repos/sandbox/messages", { method: "POST", headers: AUTH, body: JSON.stringify({ text: "@Claude raise altitude" }) });
+    const { task } = (await res.json()) as { task: { id: string } };
+    await eventually(() => h.store.getTask(task.id)?.status === "in_review");
+
+    // The old session is gone: resuming it fails; a fresh run succeeds.
+    h.agents.claude.script = async function* (opts) {
+      if (opts.sessionId) {
+        yield { type: "error", message: "Claude failed: No conversation found with session ID: sess-old" };
+        return;
+      }
+      writeFileSync(path.join(opts.cwd, "flight.py"), "ALTITUDE = 30\n");
+      yield { type: "done", summary: RESULT };
+    };
+    await h.app.request(`/tasks/${task.id}/messages`, { method: "POST", headers: AUTH, body: JSON.stringify({ text: "make it 30" }) });
+    await eventually(() => h.agents.claude.runs.length === 3 && h.store.getTask(task.id)?.status === "in_review");
+    assert.equal(h.agents.claude.runs[1]!.sessionId, "sess-old");
+    assert.equal(h.agents.claude.runs[2]!.sessionId, undefined);
+    assert.match(h.agents.claude.runs[2]!.prompt, /Conversation so far:/);
   });
 
   it("parses unified diffs with line numbers", () => {

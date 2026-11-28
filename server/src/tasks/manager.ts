@@ -346,27 +346,45 @@ export class TaskManager {
       prompt += "\n\n" + RESULT_FORMAT_INSTRUCTIONS + (req.kind === "fix" ? "\n(Exception for this task: `git add` and `git rebase --continue` are expected.)" : "");
 
       let finalSummary: string | null = null;
-      const events = adapter.run({
-        cwd: task.worktreePath!,
-        prompt,
-        sessionId: this.store.getSessionId(task.id, req.agent) ?? undefined,
-        testCommand: repo.testCommand,
-        signal: controller.signal,
-        askUser: (q) => this.askUser(task.id, req.agent, q),
-      });
+      let sessionId = this.store.getSessionId(task.id, req.agent) ?? undefined;
+      // Usually runs once. A second pass only happens when the saved session
+      // can't be resumed (see below).
+      for (let attempt = 0; attempt < 2 && finalSummary === null; attempt++) {
+        const events = adapter.run({
+          cwd: task.worktreePath!,
+          prompt,
+          sessionId,
+          testCommand: repo.testCommand,
+          signal: controller.signal,
+          askUser: (q) => this.askUser(task.id, req.agent, q),
+        });
 
-      for await (const event of events) {
-        if (controller.signal.aborted) break;
-        if (event.type === "session") {
-          this.store.saveSession(task.id, req.agent, event.sessionId);
-        } else if (event.type === "progress") {
-          this.recordProgress(task, req.agent, event.text, event.detail, event.meaningful ?? false);
-        } else if (event.type === "done") {
-          if (event.sessionId) this.store.saveSession(task.id, req.agent, event.sessionId);
-          finalSummary = event.summary;
-        } else if (event.type === "error") {
-          throw new Error(event.message);
+        let retryFresh = false;
+        for await (const event of events) {
+          if (controller.signal.aborted) break;
+          if (event.type === "session") {
+            this.store.saveSession(task.id, req.agent, event.sessionId);
+          } else if (event.type === "progress") {
+            this.recordProgress(task, req.agent, event.text, event.detail, event.meaningful ?? false);
+          } else if (event.type === "done") {
+            if (event.sessionId) this.store.saveSession(task.id, req.agent, event.sessionId);
+            finalSummary = event.summary;
+          } else if (event.type === "error") {
+            // The saved session is gone (the agent's config folder changed,
+            // or its old transcripts were cleaned up). Resuming it fails
+            // every time, which left the task stuck for good. Instead, start
+            // a fresh session once, handing it the task's history + diff.
+            if (sessionId && attempt === 0 && /No conversation found with session ID/i.test(event.message)) {
+              retryFresh = true;
+              break;
+            }
+            throw new Error(event.message);
+          }
         }
+        if (!retryFresh || controller.signal.aborted) break;
+        sessionId = undefined;
+        prompt = (await this.handoffContext(task, repo, req.agent)) + "\n\nYour task now:\n" + prompt;
+        this.deps.log.write(task.id, { type: "status", status: `${adapter.displayName}'s earlier session wasn't found; starting a fresh one with the task's history` });
       }
 
       if (controller.signal.aborted) {
