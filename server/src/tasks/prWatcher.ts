@@ -59,6 +59,8 @@ export class PrWatcher {
           if (pr.merged) await this.manager.completeMerged(task, `PR #${task.prNumber} was merged on GitHub.`);
           else if (pr.state === "closed") await this.manager.completeClosedOnGitHub(task);
           else if (pr.mergeable === "conflicting" && task.status === "in_review") await this.manager.flagConflicted(task, "Conflicts with main");
+          // …and the way back: conflicted, but GitHub says it merges cleanly now.
+          else if (pr.mergeable === "clean" && task.status === "conflicted") await this.manager.clearConflictIfResolved(task, pr.headSha);
         } catch (err) {
           console.warn(`[pr-watcher] ${task.id}: ${(err as Error).message}`);
         }

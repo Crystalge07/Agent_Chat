@@ -240,3 +240,12 @@ describe("DELETE /repos/:id", () => {
     release!();
   });
 });
+
+describe("default branch detection", () => {
+  it("prefers main over a checked-out feature branch", async () => {
+    const { detectDefaultBranch } = await import("../src/git.js");
+    const dir = makeGitRepo();
+    execFileSync("git", ["checkout", "-q", "-b", "feature/wip"], { cwd: dir });
+    assert.equal(await detectDefaultBranch(dir), "main");
+  });
+});

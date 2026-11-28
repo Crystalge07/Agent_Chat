@@ -270,3 +270,88 @@ describe("PR watcher", () => {
     assert.deepEqual(ids.map((id) => h.store.getTask(id)!.status), ["merged", "rejected", "conflicted"]);
   });
 });
+
+describe("after cleanup and conflict recovery", () => {
+  it("GET /diff on a merged task is a clear 409, not a crash", async () => {
+    const { h } = setup();
+    h.agents.claude.script = editAltitude(20);
+    const id = await start(h);
+    await eventually(() => h.store.getTask(id)!.status === "in_review");
+    await post(h, `/tasks/${id}/merge`);
+    const res = await h.app.request(`/tasks/${id}/diff`, { headers: AUTH });
+    assert.equal(res.status, 409);
+    assert.equal(h.store.getTask(id)!.worktreePath, null);
+  });
+
+  it("a conflicted task goes back to review when GitHub says it merges cleanly again (and the worktree agrees)", async () => {
+    const { h, gh } = setup();
+    h.agents.claude.script = editAltitude(20);
+    const id = await start(h);
+    await eventually(() => h.store.getTask(id)!.status === "in_review");
+    const watcher = new PrWatcher(h.config, h.store, h.registry, gh, h.manager);
+
+    // Leftover local edits (e.g. unresolved markers): stays conflicted.
+    h.store.updateTask(id, { status: "conflicted" });
+    const wt = h.store.getTask(id)!.worktreePath!;
+    writeFileSync(path.join(wt, "flight.py"), "<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> x\n");
+    await watcher.checkRepo("r");
+    assert.equal(h.store.getTask(id)!.status, "conflicted");
+
+    // Clean worktree, same commit as the PR: back to review.
+    execFileSync("git", ["checkout", "--", "flight.py"], { cwd: wt });
+    await watcher.checkRepo("r");
+    assert.equal(h.store.getTask(id)!.status, "in_review");
+  });
+
+  it("names a merged task as the cause only if it touched a conflicting file", async () => {
+    const { h, dir, git } = setup();
+    // Task A: edits nav.py and gets merged.
+    h.agents.claude.script = async function* (opts) {
+      writeFileSync(path.join(opts.cwd, "nav.py"), "HEADING = 1\n");
+      yield { type: "done", summary: "TITLE: Add nav\nSUMMARY: nav\nTESTS: passed" };
+    };
+    const a = await start(h, "@Claude add nav");
+    await eventually(() => h.store.getTask(a)!.status === "in_review");
+    await post(h, `/tasks/${a}/merge`);
+    // Task B conflicts on flight.py because of a commit A didn't make.
+    h.agents.claude.script = async function* (opts) {
+      writeFileSync(path.join(opts.cwd, "flight.py"), "ALTITUDE = 20\n\ndef takeoff():\n    return ALTITUDE\n");
+      writeFileSync(path.join(dir, "flight.py"), "ALTITUDE = 30\n\ndef takeoff():\n    return ALTITUDE\n");
+      git("commit", "-qam", "someone else");
+      git("push", "-q", "origin", "main");
+      yield { type: "done", summary: DONE };
+    };
+    const b = await start(h);
+    await eventually(() => h.store.getTask(b)!.status === "conflicted");
+    const notice = h.store.listTaskMessages(b).find((m) => m.meta?.conflict)!;
+    assert.equal(notice.meta!.causeTaskId, null, "A only touched nav.py, so it isn't blamed");
+    assert.ok(!notice.text.includes("Add nav"));
+  });
+});
+
+describe("overlap warnings", () => {
+  it("warn while both agents are still working, not only when one finishes", async () => {
+    const { h } = setup();
+    // Task 1 edits flight.py, then waits on a question (stays active).
+    h.agents.claude.script = async function* (opts) {
+      writeFileSync(path.join(opts.cwd, "flight.py"), "ALTITUDE = 20\n");
+      yield { type: "progress", text: "Editing flight.py", meaningful: true };
+      await opts.askUser({ text: "Continue?" });
+      yield { type: "done", summary: DONE };
+    };
+    const first = await start(h, "@Claude edit flight");
+    await eventually(() => h.store.getTask(first)!.status === "waiting_on_user");
+    await eventually(() => h.store.getTask(first)!.changedFiles.includes("flight.py"));
+
+    // Task 2 (Cursor) edits the same file.
+    h.agents.cursor.script = async function* (opts) {
+      writeFileSync(path.join(opts.cwd, "flight.py"), "ALTITUDE = 30\n");
+      yield { type: "progress", text: "Editing flight.py", meaningful: true };
+      await new Promise((r) => opts.signal.addEventListener("abort", r));
+    };
+    const second = await start(h, "@Cursor edit flight too");
+    await eventually(() => h.store.listTaskMessages(second).some((m) => m.text.startsWith("Heads up")));
+    assert.ok(h.store.listTaskMessages(first).some((m) => m.text.startsWith("Heads up")));
+    await h.manager.stopAll();
+  });
+});

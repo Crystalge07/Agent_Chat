@@ -133,18 +133,18 @@ export class RepoAdder {
     // A copy in our clone folder (e.g. cloned before, then the repo was removed)?
     const plain = path.join(this.config.cloneDir, info.name);
     if (isGitRepo(plain) && isThisRepo(await originUrl(plain))) {
-      return this.register(plain, info.name, "github", `Using existing copy at ${tildify(plain)} · ready`, false);
+      return this.register(plain, info.name, "github", `Using existing copy at ${tildify(plain)} · ready`, false, info.defaultBranch);
     }
 
     // A checkout of this repo elsewhere on the Mac (~/code/…)? Use it instead of cloning.
     const local = (await this.scanLocal()).find((r) => isThisRepo(r.remote));
-    if (local) return this.register(local.path, info.name, "github", `Using your existing copy at ${tildify(local.path)} · ready`, false);
+    if (local) return this.register(local.path, info.name, "github", `Using your existing copy at ${tildify(local.path)} · ready`, false, info.defaultBranch);
 
     // Clone. If <name> is taken by a different repo, use <name>-<owner>.
     const dest = existsSync(plain) ? path.join(this.config.cloneDir, `${info.name}-${info.owner}`) : plain;
     if (existsSync(dest)) throw new TaskError(409, `${tildify(dest)} already exists and is a different repo.`);
     await this.clone(info.cloneUrl, dest, cloneId);
-    return this.register(dest, info.name, "github", "Cloned · ready", true);
+    return this.register(dest, info.name, "github", "Cloned · ready", true, info.defaultBranch);
   }
 
   private async addFromUrl(url: string, cloneId?: string): Promise<AddRepoResult> {
@@ -172,7 +172,8 @@ export class RepoAdder {
   // ---------- shared steps ----------
 
   /** Saves the repo (or reuses/restores a row for the same path) and posts the "ready" bubble. */
-  private async register(repoPath: string, name: string, source: RepoSource, readyText: string, cloned: boolean): Promise<AddRepoResult> {
+  /** `defaultBranch`: GitHub's answer when we have it (the most reliable source); otherwise detected from the checkout. */
+  private async register(repoPath: string, name: string, source: RepoSource, readyText: string, cloned: boolean, defaultBranch?: string): Promise<AddRepoResult> {
     const known = this.registry.findByPath(repoPath);
     if (known && !known.removed) return { repoId: known.repo.id, cloned: false, existing: true };
 
@@ -183,7 +184,7 @@ export class RepoAdder {
           displayName: displayNameFor(name),
           path: repoPath,
           remote: await originUrl(repoPath),
-          defaultBranch: await detectDefaultBranch(repoPath),
+          defaultBranch: defaultBranch ?? (await detectDefaultBranch(repoPath)),
           defaultAgent: "claude",
           source,
         });

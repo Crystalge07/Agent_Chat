@@ -91,12 +91,20 @@ export async function originUrl(repoPath: string): Promise<string> {
 }
 
 /**
- * The repo's default branch: what origin's HEAD points at (set by clone),
- * else the currently checked-out branch, else "main".
+ * The repo's default branch, best guess first:
+ *  1. what origin's HEAD points at (set by `git clone`),
+ *  2. a branch called main or master that exists,
+ *  3. the checked-out branch, else "main".
+ * The checked-out branch is last on purpose: a folder added from "On this
+ * Mac" may be sitting on a feature branch, and PRs would then target it.
  */
 export async function detectDefaultBranch(repoPath: string): Promise<string> {
   const originHead = (await tryGit(repoPath, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]))?.trim();
   if (originHead?.startsWith("origin/")) return originHead.slice("origin/".length);
+  for (const name of ["main", "master"]) {
+    const exists = (await tryGit(repoPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`])) ?? (await tryGit(repoPath, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${name}`]));
+    if (exists) return name;
+  }
   const current = (await tryGit(repoPath, ["symbolic-ref", "--quiet", "--short", "HEAD"]))?.trim();
   return current || "main";
 }

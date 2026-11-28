@@ -69,8 +69,29 @@ final class AppModel {
     init() {
         live = LiveUpdates(
             onEvent: { [weak self] event in self?.handle(event) },
-            onConnectedChange: { [weak self] connected in self?.isLive = connected }
+            onConnectedChange: { [weak self] connected in self?.connectionChanged(connected) }
         )
+    }
+
+    /// The socket only carries events while it's open; there's no replay.
+    /// So every time it (re)connects (app back from the background, Wi-Fi
+    /// blip, server restart), reload whatever is on screen. Otherwise a
+    /// result that arrived while the phone was locked would be missing from
+    /// the open chat until you left it and came back.
+    private func connectionChanged(_ connected: Bool) {
+        let wasLive = isLive
+        isLive = connected
+        guard connected, !wasLive else { return }
+        Task { await resyncLoadedViews() }
+    }
+
+    /// Re-fetches the repo list plus every chat and task we've loaded before.
+    /// The keys of `repoMessages` / `taskMessages` are exactly the screens
+    /// that have been opened, so nothing unseen is downloaded.
+    func resyncLoadedViews() async {
+        await refreshRepos()
+        for repoId in repoMessages.keys { await loadMessages(repoId: repoId) }
+        for taskId in taskMessages.keys { await loadTask(taskId) }
     }
 
     // MARK: - Lifecycle

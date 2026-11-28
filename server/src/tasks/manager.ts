@@ -83,6 +83,7 @@ export class TaskManager {
   private readonly pendingAnswers = new Map<string, Array<(reply: string) => void>>();
   private readonly lastProgressSaved = new Map<string, number>();
   private readonly warnedOverlaps = new Set<string>();
+  private readonly lastOverlapCheck = new Map<string, number>(); // taskId → ms
 
   constructor(private readonly deps: ManagerDeps) {}
 
@@ -230,7 +231,9 @@ export class TaskManager {
       await github.deleteBranch(ref, task.branch ?? "");
     }
     await gitOps.removeWorktree(repo.path, task.worktreePath, task.branch);
-    this.setTask(taskId, { status: "rejected", queuePosition: null });
+    // worktreePath: null = "nothing on disk any more", so GET /diff answers
+    // "cleaned up" instead of crashing on a folder that's gone.
+    this.setTask(taskId, { status: "rejected", queuePosition: null, worktreePath: null });
     this.post({ repoId: task.repoId, taskId, author: "system", kind: "system", text: "Rejected. PR closed, branch and worktree deleted." });
     return this.store.getTask(taskId)!;
   }
@@ -477,6 +480,11 @@ export class TaskManager {
     this.deps.log.write(task.id, { type: "progress", agent, text, detail });
     bus.publish({ type: "task.progress", data: { taskId: task.id, repoId: task.repoId, agent, text, at: Date.now() } });
 
+    // An edit just happened: refresh this task's changed files and warn about
+    // overlap with other tasks now (PRD 4.9: "after each agent turn"), not
+    // only when the run ends. Throttled: git diff on every edit is wasteful.
+    if (meaningful && text.startsWith("Editing")) this.scheduleOverlapCheck(task.id);
+
     const last = this.lastProgressSaved.get(task.id) ?? 0;
     if (meaningful || Date.now() - last >= this.deps.config.progressThrottleSeconds * 1000) {
       this.lastProgressSaved.set(task.id, Date.now());
@@ -553,6 +561,7 @@ export class TaskManager {
     if (!rebase.ok) {
       this.postResult(task, agent, parsed.summary, {});
       await this.flagConflicted(task, "Conflicts with main", rebase.conflicts);
+      void this.checkOverlaps(this.task(taskId));
       return;
     }
 
@@ -704,7 +713,7 @@ export class TaskManager {
   async flagConflicted(task: Task, headline: string, files?: string[]): Promise<void> {
     const repo = this.repo(task.repoId);
     const conflictFiles = files ?? (task.worktreePath ? await gitOps.predictConflicts(task.worktreePath, repo.defaultBranch).catch(() => []) : []);
-    const cause = this.lastMergedTask(task.repoId, task.id);
+    const cause = this.likelyConflictCause(task, conflictFiles);
     const causeText = cause ? ` after '${cause.title}' (${displayName(cause.activeAgent ?? "agent")}) merged` : "";
     const text = `${headline === "Conflicts with main" ? "Conflicts with main" : headline}${causeText}${conflictFiles.length ? " · " + conflictFiles.join(", ") : ""}`;
 
@@ -721,15 +730,45 @@ export class TaskManager {
     void this.deps.notifier.send({ kind: "conflict", taskId: task.id, title: `Conflict · ${repo.displayName}`, body: `${task.title}: ${text}` });
   }
 
-  private lastMergedTask(repoId: string, excludeId: string): Task | null {
-    return this.store.listTasks({ repoId, statuses: ["merged"] }).find((t) => t.id !== excludeId) ?? null;
+  /**
+   * The merged task that most likely caused this conflict: one that merged
+   * after this task's latest run started *and* touched a conflicting file.
+   * If nothing fits, no cause is named, rather than blaming whichever task
+   * happened to merge last.
+   */
+  private likelyConflictCause(task: Task, conflictFiles: string[]): Task | null {
+    const since = task.startedAt ?? task.createdAt;
+    const files = new Set(conflictFiles);
+    return (
+      this.store
+        .listTasks({ repoId: task.repoId, statuses: ["merged"] }) // newest first
+        .find((t) => t.id !== task.id && t.updatedAt > since && t.changedFiles.some((f) => files.has(f))) ?? null
+    );
   }
+
+  /**
+   * The PR watcher saw GitHub say "mergeable" again for a conflicted task
+   * (e.g. the change that conflicted was reverted on main). Only go back to
+   * review if the local worktree agrees: no rebase paused, nothing
+   * uncommitted (e.g. leftover conflict markers), and the same commit as the PR.
+   */
+  async clearConflictIfResolved(task: Task, prHeadSha: string): Promise<boolean> {
+    if (task.status !== "conflicted" || this.active.has(task.id) || !task.worktreePath || !existsSync(task.worktreePath)) return false;
+    const cwd = task.worktreePath;
+    if (gitOps.isRebaseInProgress(cwd, await gitOps.gitDirOf(cwd))) return false;
+    if (await gitOps.hasUncommittedChanges(cwd)) return false;
+    if ((await gitOps.headSha(cwd)) !== prHeadSha) return false;
+    this.setTask(task.id, { status: "in_review", conflictFiles: [] });
+    this.post({ repoId: task.repoId, taskId: task.id, author: "system", kind: "system", text: "No longer conflicts with main · ready for review" });
+    return true;
+  }
+
 
   /** Marks merged + cleans up. Used by Merge and by the PR watcher. */
   async completeMerged(task: Task, note: string): Promise<Task> {
     const repo = this.repo(task.repoId);
     await gitOps.removeWorktree(repo.path, task.worktreePath, task.branch);
-    this.setTask(task.id, { status: "merged", queuePosition: null });
+    this.setTask(task.id, { status: "merged", queuePosition: null, worktreePath: null });
     this.post({ repoId: task.repoId, taskId: task.id, author: "system", kind: "system", text: note });
     // Update the main checkout's remote-tracking ref so new tasks start from
     // the merged code. fetch only; the main checkout's files are untouched.
@@ -741,13 +780,27 @@ export class TaskManager {
   async completeClosedOnGitHub(task: Task): Promise<void> {
     const repo = this.repo(task.repoId);
     await gitOps.removeWorktree(repo.path, task.worktreePath, task.branch);
-    this.setTask(task.id, { status: "rejected" });
+    this.setTask(task.id, { status: "rejected", worktreePath: null });
     this.post({ repoId: task.repoId, taskId: task.id, author: "system", kind: "system", text: "The PR was closed on GitHub." });
   }
 
   // =====================================================================
   // Overlap warnings (PRD 4.9)
   // =====================================================================
+
+  /** At most every 20s per task: recompute changed files, then check overlaps. */
+  private scheduleOverlapCheck(taskId: string): void {
+    const last = this.lastOverlapCheck.get(taskId) ?? 0;
+    if (Date.now() - last < 20_000) return;
+    this.lastOverlapCheck.set(taskId, Date.now());
+    void (async () => {
+      const task = this.store.getTask(taskId);
+      if (!task?.worktreePath) return;
+      const repo = this.repo(task.repoId);
+      const files = await gitOps.changedFiles(task.worktreePath, repo.defaultBranch);
+      await this.checkOverlaps(this.setTask(taskId, { changedFiles: files }));
+    })().catch((err) => console.warn(`[overlap] ${taskId}: ${(err as Error).message}`));
+  }
 
   private async checkOverlaps(task: Task): Promise<void> {
     if (task.changedFiles.length === 0) return;
