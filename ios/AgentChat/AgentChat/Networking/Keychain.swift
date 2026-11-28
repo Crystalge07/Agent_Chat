@@ -13,7 +13,12 @@
 import Foundation
 import Security
 
-enum Keychain {
+// `nonisolated`: this project makes every type @MainActor by default
+// (SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor). Plain data/networking types
+// don't touch the UI, and Siri (App Intents) / ActivityKit use them off the
+// main thread, so they opt out of that default.
+
+nonisolated enum Keychain {
     private static let service = "AgentChat"
     private static let account = "server-token"
 

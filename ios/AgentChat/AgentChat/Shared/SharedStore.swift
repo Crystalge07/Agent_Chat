@@ -18,12 +18,17 @@ import ActivityKit
 import WidgetKit
 #endif
 
-enum SharedConfig {
+// `nonisolated`: this project makes every type @MainActor by default
+// (SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor). Plain data/networking types
+// don't touch the UI, and Siri (App Intents) / ActivityKit use them off the
+// main thread, so they opt out of that default.
+
+nonisolated enum SharedConfig {
     static let appGroupID = "group.com.agentchat.shared"
 }
 
 /// What the home/lock screen widget shows: each repo's status + current task.
-struct WidgetSnapshot: Codable, Sendable {
+nonisolated struct WidgetSnapshot: Codable, Sendable {
     struct Row: Codable, Hashable, Sendable {
         let repoId: String
         let name: String
@@ -57,7 +62,7 @@ struct WidgetSnapshot: Codable, Sendable {
 #if canImport(ActivityKit)
 /// The data behind the "Claude · running tests · 4m" Live Activity.
 /// `attributes` are fixed for the activity's life; `ContentState` changes.
-struct AgentActivityAttributes: ActivityAttributes {
+nonisolated struct AgentActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var status: String // running | waiting_on_user | in_review | …
         var progress: String // latest step

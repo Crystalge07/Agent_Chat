@@ -12,10 +12,15 @@
 
 import AppIntents
 
+// `nonisolated`: this project makes every type @MainActor by default
+// (SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor). Plain data/networking types
+// don't touch the UI, and Siri (App Intents) / ActivityKit use them off the
+// main thread, so they opt out of that default.
+
 // MARK: - Parameters Siri can understand
 
 /// The agent, as a fixed list Siri can match by name.
-enum AgentChoice: String, AppEnum {
+nonisolated enum AgentChoice: String, AppEnum {
     case claude, cursor, codex
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Agent"
@@ -27,7 +32,7 @@ enum AgentChoice: String, AppEnum {
 }
 
 /// A repo, loaded live from the server so Siri knows "Hope Drone".
-struct RepoEntity: AppEntity {
+nonisolated struct RepoEntity: AppEntity {
     let id: String
     let name: String
 
@@ -36,7 +41,7 @@ struct RepoEntity: AppEntity {
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
 }
 
-struct RepoQuery: EntityQuery, EntityStringQuery {
+nonisolated struct RepoQuery: EntityQuery, EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [RepoEntity] {
         try await allRepos().filter { identifiers.contains($0.id) }
     }

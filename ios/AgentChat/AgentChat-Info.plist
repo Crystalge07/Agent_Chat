@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Partial Info.plist, merged by Xcode with the generated one (GENERATE_INFOPLIST_FILE).
+  Only keys that can't be set as INFOPLIST_KEY_ build settings live here.
+  Kept outside the synchronized AgentChat/ folder so it isn't copied as a resource.
+-->
+<plist version="1.0">
+<dict>
+	<!-- Deep links: agentchat://task/<id> (ntfy notifications, widgets, Live Activities) -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>agentchat</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Allow plain http:// to the laptop on the local network / Tailscale IP -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

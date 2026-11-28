@@ -15,10 +15,15 @@
 
 import Foundation
 
+// `nonisolated`: this project makes every type @MainActor by default
+// (SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor). Plain data/networking types
+// don't touch the UI, and Siri (App Intents) / ActivityKit use them off the
+// main thread, so they opt out of that default.
+
 // MARK: - Agents
 
 /// The three coding agents. `String` raw values match the server ("claude").
-enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
+nonisolated enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
     case claude, cursor, codex
 
     var id: String { rawValue }
@@ -46,7 +51,7 @@ enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
 
 // MARK: - Repos (one conversation each)
 
-struct Repo: Codable, Identifiable, Hashable, Sendable {
+nonisolated struct Repo: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let displayName: String
     let defaultBranch: String
@@ -80,7 +85,7 @@ struct Repo: Codable, Identifiable, Hashable, Sendable {
 // MARK: - Tasks
 
 /// Named AgentTask (not Task) because `Task` is Swift's built-in concurrency type.
-struct AgentTask: Codable, Identifiable, Hashable, Sendable {
+nonisolated struct AgentTask: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let repoId: String
     let title: String
@@ -108,7 +113,7 @@ struct AgentTask: Codable, Identifiable, Hashable, Sendable {
 
 /// The task lifecycle from the server (PRD 4.10). `unknown` keeps the app
 /// working if the server adds a status later.
-enum TaskStatus: String, Codable, Sendable {
+nonisolated enum TaskStatus: String, Codable, Sendable {
     case queued, running, conflicted, merged, rejected, error, done, stopped, unknown
     case waitingOnUser = "waiting_on_user"
     case inReview = "in_review"
@@ -121,7 +126,7 @@ enum TaskStatus: String, Codable, Sendable {
     }
 }
 
-struct DiffStats: Codable, Hashable, Sendable {
+nonisolated struct DiffStats: Codable, Hashable, Sendable {
     let filesChanged: Int
     let additions: Int
     let deletions: Int
@@ -129,7 +134,7 @@ struct DiffStats: Codable, Hashable, Sendable {
 
 // MARK: - Messages (chat bubbles)
 
-struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
+nonisolated struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let repoId: String
     let taskId: String?
@@ -174,34 +179,34 @@ struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
 
 // MARK: - API responses
 
-struct RepoMessagesPage: Codable, Sendable {
+nonisolated struct RepoMessagesPage: Codable, Sendable {
     let messages: [ChatMessage]
     let tasks: [AgentTask]
 }
 
-struct TaskDetail: Codable, Sendable {
+nonisolated struct TaskDetail: Codable, Sendable {
     let task: AgentTask
     let messages: [ChatMessage]
 }
 
-struct SendResult: Codable, Sendable {
+nonisolated struct SendResult: Codable, Sendable {
     let message: ChatMessage
     let task: AgentTask
 }
 
-struct TaskEnvelope: Codable, Sendable {
+nonisolated struct TaskEnvelope: Codable, Sendable {
     let task: AgentTask
 }
 
 // MARK: - Diff (GET /tasks/:id/diff)
 
-struct StructuredDiff: Codable, Sendable {
+nonisolated struct StructuredDiff: Codable, Sendable {
     let base: String
     let files: [DiffFile]
     let stats: DiffStats
 }
 
-struct DiffFile: Codable, Identifiable, Hashable, Sendable {
+nonisolated struct DiffFile: Codable, Identifiable, Hashable, Sendable {
     let path: String
     let oldPath: String?
     let status: String // added | deleted | modified | renamed
@@ -214,12 +219,12 @@ struct DiffFile: Codable, Identifiable, Hashable, Sendable {
     var fileName: String { (path as NSString).lastPathComponent }
 }
 
-struct DiffHunk: Codable, Hashable, Sendable {
+nonisolated struct DiffHunk: Codable, Hashable, Sendable {
     let header: String
     let lines: [DiffLine]
 }
 
-struct DiffLine: Codable, Hashable, Sendable {
+nonisolated struct DiffLine: Codable, Hashable, Sendable {
     let type: LineType
     let oldLine: Int?
     let newLine: Int?
@@ -233,7 +238,7 @@ struct DiffLine: Codable, Hashable, Sendable {
 // MARK: - Live events (WebSocket)
 
 /// One event from /ws: `{ "type": "...", "data": {...} }`.
-enum ServerEvent: Sendable {
+nonisolated enum ServerEvent: Sendable {
     case messageCreated(ChatMessage)
     case taskUpdated(AgentTask)
     case taskProgress(TaskProgress)

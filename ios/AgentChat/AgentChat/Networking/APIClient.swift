@@ -9,15 +9,20 @@
 
 import Foundation
 
+// `nonisolated`: this project makes every type @MainActor by default
+// (SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor). Plain data/networking types
+// don't touch the UI, and Siri (App Intents) / ActivityKit use them off the
+// main thread, so they opt out of that default.
+
 /// An error the UI can show directly.
-struct APIError: LocalizedError, Sendable {
+nonisolated struct APIError: LocalizedError, Sendable {
     let message: String
     var errorDescription: String? { message }
 }
 
 /// `struct` + `Sendable`: an immutable value that can be used from any
 /// thread, including App Intents (Siri), which don't run on the main actor.
-struct APIClient: Sendable {
+nonisolated struct APIClient: Sendable {
     let baseURL: URL
     let token: String
 
@@ -140,13 +145,13 @@ struct APIClient: Sendable {
 
 /// The server's error JSON: { "error": "task_error", "message": "..." }.
 /// (Declared outside `request` because Swift doesn't allow types nested in generic functions.)
-private struct ErrorBody: Decodable {
+nonisolated private struct ErrorBody: Decodable {
     let error: String
     let message: String?
 }
 
 /// UserDefaults keys in one place so they can't be mistyped.
-enum SettingsKeys {
+nonisolated enum SettingsKeys {
     static let serverURL = "serverURL"
     static let appearance = "appearance" // system | light | dark
     static let ntfyTopic = "ntfyTopic"
