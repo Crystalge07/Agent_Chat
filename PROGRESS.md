@@ -3,7 +3,7 @@
 Claude Code updates this at the end of every milestone. It's how each new session knows where we left off.
 
 ## Current milestone
-M0–M7 code written in one pass (2026-11-28). Server tested with fake agents; iOS typechecked, not yet run on device. Next: real end-to-end test on the sandbox repo, then M8.
+M0–M7 built (2026-11-28), plus the Mac menu-bar app and add-repos-from-the-app. Server: 68 tests (fake agents + one real Claude run); iOS: simulator build clean + 31 logic tests; Mac app: 25 tests. Not yet: full end-to-end on a real iPhone, screenshots + demo video (M7). Then M8.
 
 ## Milestones
 - [x] M0: Server skeleton (code + fake-agent tests; needs a real run)
@@ -18,6 +18,7 @@ M0–M7 code written in one pass (2026-11-28). Server tested with fake agents; i
 
 ## Log
 <!-- newest first: date · milestone · what got done · how to test · known issues -->
+- **2026-11-28 · Docs for the hackathon**: README rewritten (pitch, how it works, features, guardrails, setup for server / Mac / iPhone, tests, stack, layout, status). Slide-deck handoff for Claude Design written as a Claude Doc (brief, pitch, flow diagram, features, stack, colors + assets, 12-slide outline, demo script, stats). No code changes.
 - **2026-11-28 · Review fixes (3 batches)**: design + code review findings fixed.
   - Security: agents no longer get AUTH_TOKEN / GITHUB_TOKEN / webhook secret / ntfy topic; Claude's Bash runs in the OS sandbox (writes limited to the worktree, ~/.ssh, server/.env etc. unreadable, no opt-out); safe list closed (`git --output`, `rg --pre`, `git branch -D`…); "Allow" must be a plain yes; Claude loads no settings files (repo CLAUDE.md appended instead); new .env/key files never committed or diffed; worktrees default to ~/agentchat-worktrees; startup warnings for HOST=:: and worktrees inside this repo.
   - Task flow: Merge only from in_review and only if GitHub's head = the reviewed commit (sha passed to GitHub); Fix conflicts never commits mid-rebase or with markers; several questions per task queue up; MAX_TURNS + RUN_TIMEOUT_MINUTES; Stop/Reject can't race commit/push/PR.
