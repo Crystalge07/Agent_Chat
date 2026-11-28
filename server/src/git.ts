@@ -1,0 +1,351 @@
+// git.ts: every git command the server runs, in one place.
+//
+// We shell out to the real `git` binary (no library). It's what the agents
+// use too, and its behavior is exactly what you'd see in your own terminal.
+//
+// Guardrails enforced here (PRD section 9):
+//  - Worktrees live outside the main checkout, so agents never touch it.
+//  - `push` refuses any branch that doesn't start with "agent/", so nothing
+//    can ever be pushed to main from this server.
+
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { DiffStats } from "./db/store.js";
+
+// promisify turns Node's callback-style execFile into one that returns a
+// Promise, so we can `await` it. execFile (not exec) passes arguments as an
+// array straight to git, with no shell, so a branch or file name can never
+// be interpreted as shell syntax.
+const execFileAsync = promisify(execFile);
+
+export class GitError extends Error {
+  constructor(
+    message: string,
+    readonly stderr: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Runs `git <args>` in `cwd` and returns stdout. Throws GitError on failure. */
+export async function git(cwd: string, args: string[]): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync("git", args, {
+      cwd,
+      maxBuffer: 64 * 1024 * 1024, // diffs can be big
+      // Never let git stop and wait for input (editor, credentials prompt).
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true" },
+    });
+    return stdout;
+  } catch (err) {
+    const e = err as { stderr?: string; message: string };
+    throw new GitError(`git ${args.join(" ")} failed: ${(e.stderr ?? e.message).trim()}`, e.stderr ?? "");
+  }
+}
+
+/** Like git(), but returns null instead of throwing (for "does X exist?" checks). */
+async function tryGit(cwd: string, args: string[]): Promise<string | null> {
+  try {
+    return await git(cwd, args);
+  } catch {
+    return null;
+  }
+}
+
+// ---------- worktrees ----------
+
+/** The branch name for a task: agent/<agent>/<task-id> (PRD 3). */
+export function branchName(agent: string, taskId: string): string {
+  return `agent/${agent}/${taskId}`;
+}
+
+/**
+ * The ref we compare against and rebase onto. Prefer the remote's copy
+ * (origin/main), because that's what the PR merges into; fall back to the
+ * local branch for repos with no remote.
+ */
+export async function baseRef(repoPath: string, defaultBranch: string): Promise<string> {
+  const remote = `origin/${defaultBranch}`;
+  return (await tryGit(repoPath, ["rev-parse", "--verify", "--quiet", remote])) ? remote : defaultBranch;
+}
+
+/** Fetches the default branch so a new task starts from the latest main. Offline is fine. */
+export async function fetchDefault(repoPath: string, defaultBranch: string): Promise<void> {
+  await tryGit(repoPath, ["fetch", "--quiet", "origin", defaultBranch]);
+}
+
+/**
+ * Creates <worktreesDir>/<repoId>/<taskId> on a new branch from the latest
+ * default branch. Returns the worktree path and the commit it started from.
+ */
+export async function createWorktree(opts: {
+  repoPath: string;
+  defaultBranch: string;
+  worktreesDir: string;
+  repoId: string;
+  taskId: string;
+  branch: string;
+}): Promise<{ worktreePath: string; baseSha: string }> {
+  if (!existsSync(path.join(opts.repoPath, ".git"))) {
+    throw new GitError(`${opts.repoPath} is not a git checkout (check "path" in repos.json)`, "");
+  }
+  await fetchDefault(opts.repoPath, opts.defaultBranch);
+  const base = await baseRef(opts.repoPath, opts.defaultBranch);
+  const baseSha = (await git(opts.repoPath, ["rev-parse", base])).trim();
+
+  const worktreePath = path.join(opts.worktreesDir, opts.repoId, opts.taskId);
+  mkdirSync(path.dirname(worktreePath), { recursive: true });
+  // `worktree add -b <branch> <dir> <start>`: a second working copy of the
+  // same repo, sharing its history, checked out on a brand-new branch.
+  await git(opts.repoPath, ["worktree", "add", "-b", opts.branch, worktreePath, baseSha]);
+  return { worktreePath, baseSha };
+}
+
+/** Removes the worktree folder and its local branch. Safe to call twice. */
+export async function removeWorktree(repoPath: string, worktreePath: string | null, branch: string | null): Promise<void> {
+  if (worktreePath && existsSync(worktreePath)) {
+    await tryGit(repoPath, ["worktree", "remove", "--force", worktreePath]);
+  }
+  await tryGit(repoPath, ["worktree", "prune"]);
+  if (branch?.startsWith("agent/")) await tryGit(repoPath, ["branch", "-D", branch]);
+}
+
+// ---------- committing + rebasing ----------
+
+/** True if the worktree has uncommitted changes (including new files). */
+export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
+  return (await git(cwd, ["status", "--porcelain"])).trim().length > 0;
+}
+
+/** Stages everything and commits. Returns false if there was nothing to commit. */
+export async function commitAll(cwd: string, message: string): Promise<boolean> {
+  if (!(await hasUncommittedChanges(cwd))) return false;
+  await git(cwd, ["add", "-A"]);
+  await git(cwd, ["commit", "--quiet", "-m", message]);
+  return true;
+}
+
+/** True while a rebase is paused on conflicts in this worktree. */
+export function isRebaseInProgress(cwd: string, gitDir: string): boolean {
+  return existsSync(path.join(gitDir, "rebase-merge")) || existsSync(path.join(gitDir, "rebase-apply"));
+}
+
+/** The worktree's private .git directory (worktrees keep theirs elsewhere). */
+export async function gitDirOf(cwd: string): Promise<string> {
+  return path.resolve(cwd, (await git(cwd, ["rev-parse", "--git-dir"])).trim());
+}
+
+/** Files git currently marks as conflicted ("unmerged"). */
+export async function conflictedFiles(cwd: string): Promise<string[]> {
+  return lines(await git(cwd, ["diff", "--name-only", "--diff-filter=U"]));
+}
+
+/**
+ * Rebases the task branch onto the latest default branch (PRD 4.7).
+ * `leaveConflicts`: false → abort on conflict (used before opening a PR);
+ * true → stop mid-rebase so an agent can resolve the files (Fix conflicts).
+ */
+export async function rebaseOntoDefault(
+  cwd: string,
+  defaultBranch: string,
+  opts: { leaveConflicts: boolean },
+): Promise<{ ok: true; baseSha: string } | { ok: false; conflicts: string[] }> {
+  await tryGit(cwd, ["fetch", "--quiet", "origin", defaultBranch]);
+  const base = await baseRef(cwd, defaultBranch);
+  const baseSha = (await git(cwd, ["rev-parse", base])).trim();
+  try {
+    await git(cwd, ["rebase", base]);
+    return { ok: true, baseSha };
+  } catch {
+    const conflicts = await conflictedFiles(cwd);
+    if (!opts.leaveConflicts) await tryGit(cwd, ["rebase", "--abort"]);
+    return { ok: false, conflicts };
+  }
+}
+
+/** Trial rebase: which files *would* conflict, without changing anything. */
+export async function predictConflicts(cwd: string, defaultBranch: string): Promise<string[]> {
+  if (await hasUncommittedChanges(cwd)) return [];
+  // Remember exactly where the branch is, so we can put it back. (Not
+  // ORIG_HEAD: a no-op rebase doesn't update it, so it could be stale.)
+  const before = (await git(cwd, ["rev-parse", "HEAD"])).trim();
+  const result = await rebaseOntoDefault(cwd, defaultBranch, { leaveConflicts: false });
+  if (result.ok) {
+    await git(cwd, ["reset", "--hard", "--quiet", before]);
+    return [];
+  }
+  return result.conflicts;
+}
+
+// ---------- pushing ----------
+
+/**
+ * Pushes the task branch to origin. Force (with lease) because a rebase
+ * rewrites the branch's commits. "--force-with-lease" refuses to overwrite
+ * anything we haven't seen, which is the safe kind of force push.
+ */
+export async function pushBranch(cwd: string, branch: string): Promise<void> {
+  // The single most important guardrail in this file.
+  if (!branch.startsWith("agent/")) {
+    throw new GitError(`refusing to push "${branch}": the server only ever pushes agent/* branches`, "");
+  }
+  await git(cwd, ["push", "--quiet", "--force-with-lease", "-u", "origin", `${branch}:${branch}`]);
+}
+
+export async function hasRemote(repoPath: string): Promise<boolean> {
+  return (await tryGit(repoPath, ["remote", "get-url", "origin"])) !== null;
+}
+
+// ---------- diffs ----------
+
+/**
+ * The merge base: the commit where this branch split off the default branch.
+ * Diffing from here (not from main's tip) is what `main...branch` and the
+ * GitHub PR show: only this task's changes, not things merged to main since.
+ */
+async function mergeBase(cwd: string, defaultBranch: string): Promise<string> {
+  const base = await baseRef(cwd, defaultBranch);
+  return (await git(cwd, ["merge-base", base, "HEAD"])).trim();
+}
+
+/**
+ * Makes new, untracked files visible to `git diff` without staging their
+ * content ("intent to add"). Otherwise a brand-new file the agent created
+ * wouldn't appear in the diff until the server commits it.
+ */
+async function includeUntracked(cwd: string): Promise<void> {
+  await tryGit(cwd, ["add", "--intent-to-add", "--all"]);
+}
+
+/** Files this task changed so far (committed or not), for the overlap checker. */
+export async function changedFiles(cwd: string, defaultBranch: string): Promise<string[]> {
+  await includeUntracked(cwd);
+  return lines(await git(cwd, ["diff", "--name-only", await mergeBase(cwd, defaultBranch)]));
+}
+
+export interface DiffLine {
+  type: "context" | "add" | "del";
+  oldLine: number | null;
+  newLine: number | null;
+  text: string;
+}
+export interface DiffHunk {
+  header: string; // "@@ -40,7 +40,9 @@ def takeoff():"
+  lines: DiffLine[];
+}
+export interface DiffFile {
+  path: string;
+  oldPath: string | null; // set for renames
+  status: "added" | "deleted" | "modified" | "renamed";
+  binary: boolean;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+}
+export interface StructuredDiff {
+  base: string;
+  files: DiffFile[];
+  stats: DiffStats;
+}
+
+/** The task's diff as structured JSON, so the iOS app renders it natively (PRD 4.6). */
+export async function structuredDiff(cwd: string, defaultBranch: string): Promise<StructuredDiff> {
+  await includeUntracked(cwd);
+  const base = await mergeBase(cwd, defaultBranch);
+  // -M detects renames; --no-color/--no-ext-diff keep the output parseable
+  // regardless of your personal git config.
+  const raw = await git(cwd, ["diff", "--no-color", "--no-ext-diff", "-M", base]);
+  const files = parseUnifiedDiff(raw);
+  return {
+    base,
+    files,
+    stats: {
+      filesChanged: files.length,
+      additions: files.reduce((n, f) => n + f.additions, 0),
+      deletions: files.reduce((n, f) => n + f.deletions, 0),
+    },
+  };
+}
+
+/**
+ * Parses `git diff` output. The format, per file:
+ *   diff --git a/x b/x
+ *   (metadata lines: new file mode, rename from, index, ---, +++)
+ *   @@ -oldStart,oldCount +newStart,newCount @@ optional context
+ *   " " context line / "+" added / "-" removed / "\ No newline at end of file"
+ */
+export function parseUnifiedDiff(raw: string): DiffFile[] {
+  const files: DiffFile[] = [];
+  let file: DiffFile | null = null;
+  let hunk: DiffHunk | null = null;
+  let oldLine = 0;
+  let newLine = 0;
+
+  for (const line of raw.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      // "diff --git a/old b/new": take the b/ side as the current path.
+      const match = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+      file = {
+        path: match?.[2] ?? line,
+        oldPath: null,
+        status: "modified",
+        binary: false,
+        additions: 0,
+        deletions: 0,
+        hunks: [],
+      };
+      files.push(file);
+      hunk = null;
+      continue;
+    }
+    if (!file) continue;
+
+    if (!hunk) {
+      // Still in the file's metadata header.
+      if (line.startsWith("new file mode")) file.status = "added";
+      else if (line.startsWith("deleted file mode")) file.status = "deleted";
+      else if (line.startsWith("rename from ")) {
+        file.status = "renamed";
+        file.oldPath = line.slice("rename from ".length);
+      } else if (line.startsWith("Binary files")) file.binary = true;
+    }
+
+    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (header) {
+      oldLine = Number(header[1]);
+      newLine = Number(header[2]);
+      hunk = { header: line, lines: [] };
+      file.hunks.push(hunk);
+      continue;
+    }
+    if (!hunk) continue;
+
+    if (line.startsWith("+")) {
+      hunk.lines.push({ type: "add", oldLine: null, newLine: newLine++, text: line.slice(1) });
+      file.additions++;
+    } else if (line.startsWith("-")) {
+      hunk.lines.push({ type: "del", oldLine: oldLine++, newLine: null, text: line.slice(1) });
+      file.deletions++;
+    } else if (line.startsWith(" ")) {
+      hunk.lines.push({ type: "context", oldLine: oldLine++, newLine: newLine++, text: line.slice(1) });
+    }
+    // "\ No newline at end of file" and the trailing empty line are skipped.
+  }
+  return files;
+}
+
+/** A compact text diff for handing context to another agent (PRD 4.4). */
+export async function rawDiff(cwd: string, defaultBranch: string, maxChars: number): Promise<string> {
+  await includeUntracked(cwd);
+  const raw = await git(cwd, ["diff", "--no-color", "--no-ext-diff", await mergeBase(cwd, defaultBranch)]);
+  return raw.length > maxChars ? raw.slice(0, maxChars) + "\n… (diff truncated)" : raw;
+}
+
+function lines(output: string): string[] {
+  return output
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+}

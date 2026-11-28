@@ -22,7 +22,10 @@ export function requireBearerToken(expectedToken: string): MiddlewareHandler {
     // "Bearer abc123" → "abc123". Anything else (missing header, "Basic ...")
     // leaves `presented` empty, which never matches.
     const match = /^Bearer\s+(.+)$/i.exec(header);
-    const presented = match?.[1]?.trim() ?? "";
+    // WebSocket clients can't always set headers, so /ws alone also accepts
+    // ?token=. Only there: query strings end up in logs more easily.
+    const fromQuery = c.req.path === "/ws" ? c.req.query("token") : undefined;
+    const presented = match?.[1]?.trim() ?? fromQuery?.trim() ?? "";
 
     if (!presented || !tokensMatch(presented, expectedHash)) {
       // WWW-Authenticate is the standard header telling clients which auth

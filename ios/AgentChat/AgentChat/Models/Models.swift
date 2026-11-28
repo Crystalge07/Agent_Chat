@@ -1,0 +1,267 @@
+//
+//  Models.swift
+//  AgentChat
+//
+//  The data the server sends, as Swift types. Field names match the server's
+//  JSON exactly (camelCase), so `Codable` can decode them with no custom code.
+//
+//  `Codable` = Swift's built-in JSON encoding/decoding. Declaring a struct
+//  Codable makes the compiler generate the decode logic from the properties.
+//  Optional properties (`String?`) decode to nil when the key is missing or null.
+//
+//  `Sendable` tells Swift's concurrency checker these values are safe to pass
+//  between threads (they're immutable value types).
+//
+
+import Foundation
+
+// MARK: - Agents
+
+/// The three coding agents. `String` raw values match the server ("claude").
+enum Agent: String, Codable, CaseIterable, Identifiable, Sendable {
+    case claude, cursor, codex
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .claude: "Claude"
+        case .cursor: "Cursor"
+        case .codex: "Codex"
+        }
+    }
+
+    /// Initials for the avatar when there's no logo image (DESIGN.md: C, Cu, Cx).
+    var initials: String {
+        switch self {
+        case .claude: "C"
+        case .cursor: "Cu"
+        case .codex: "Cx"
+        }
+    }
+
+    /// Name of the optional logo image in Assets.xcassets.
+    var logoAsset: String { "agent-\(rawValue)" }
+}
+
+// MARK: - Repos (one conversation each)
+
+struct Repo: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let displayName: String
+    let defaultBranch: String
+    let defaultAgent: String
+    let status: String // idle | running | waiting_on_user | conflicted | in_review | error
+    let lastMessage: LastMessage?
+    let statusTask: StatusTask?
+
+    struct LastMessage: Codable, Hashable, Sendable {
+        let author: String
+        let text: String
+        let createdAt: Double // unix milliseconds
+    }
+
+    /// The task behind the status dot ("Running · 6m").
+    struct StatusTask: Codable, Hashable, Sendable {
+        let id: String
+        let title: String
+        let status: String
+        let activeAgent: String?
+        let startedAt: Double?
+    }
+
+    /// "Hope Drone" → "HD".
+    var initials: String {
+        let words = displayName.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "_" })
+        return String(words.prefix(2).compactMap(\.first)).uppercased()
+    }
+}
+
+// MARK: - Tasks
+
+/// Named AgentTask (not Task) because `Task` is Swift's built-in concurrency type.
+struct AgentTask: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let repoId: String
+    let title: String
+    let status: TaskStatus
+    let branch: String?
+    let activeAgent: String?
+    let queuePosition: Int?
+    let changedFiles: [String]
+    let conflictFiles: [String]
+    let prNumber: Int?
+    let prUrl: String?
+    let summary: String?
+    let testsStatus: String?
+    let stats: DiffStats?
+    let error: String?
+    let startedAt: Double?
+    let createdAt: Double
+    let updatedAt: Double
+
+    var agent: Agent? { activeAgent.flatMap(Agent.init(rawValue:)) }
+
+    /// True while an agent is (or will soon be) working on it.
+    var isActive: Bool { status == .running || status == .queued || status == .waitingOnUser }
+}
+
+/// The task lifecycle from the server (PRD 4.10). `unknown` keeps the app
+/// working if the server adds a status later.
+enum TaskStatus: String, Codable, Sendable {
+    case queued, running, conflicted, merged, rejected, error, done, stopped, unknown
+    case waitingOnUser = "waiting_on_user"
+    case inReview = "in_review"
+
+    // A custom decoder so an unexpected value becomes `.unknown` instead of
+    // failing the whole response.
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = TaskStatus(rawValue: raw) ?? .unknown
+    }
+}
+
+struct DiffStats: Codable, Hashable, Sendable {
+    let filesChanged: Int
+    let additions: Int
+    let deletions: Int
+}
+
+// MARK: - Messages (chat bubbles)
+
+struct ChatMessage: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let repoId: String
+    let taskId: String?
+    let author: String // "me" | "claude" | "cursor" | "codex" | "system"
+    let kind: Kind
+    let text: String
+    let meta: Meta?
+    let createdAt: Double
+
+    enum Kind: String, Codable, Sendable {
+        case text, progress, question, result, error, system, unknown
+        case prLink = "pr_link"
+
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Kind(rawValue: raw) ?? .unknown
+        }
+    }
+
+    /// Extra rendering info. Every field is optional: each message kind uses a few.
+    struct Meta: Codable, Hashable, Sendable {
+        // question
+        let options: [String]?
+        // result
+        let title: String?
+        let testsStatus: String?
+        let filesChanged: Int?
+        let additions: Int?
+        let deletions: Int?
+        let prNumber: Int?
+        let prUrl: String?
+        let noChanges: Bool?
+        // conflict notice
+        let conflict: Bool?
+        let files: [String]?
+    }
+
+    var isMine: Bool { author == "me" }
+    var agent: Agent? { Agent(rawValue: author) }
+    var date: Date { Date(timeIntervalSince1970: createdAt / 1000) }
+}
+
+// MARK: - API responses
+
+struct RepoMessagesPage: Codable, Sendable {
+    let messages: [ChatMessage]
+    let tasks: [AgentTask]
+}
+
+struct TaskDetail: Codable, Sendable {
+    let task: AgentTask
+    let messages: [ChatMessage]
+}
+
+struct SendResult: Codable, Sendable {
+    let message: ChatMessage
+    let task: AgentTask
+}
+
+struct TaskEnvelope: Codable, Sendable {
+    let task: AgentTask
+}
+
+// MARK: - Diff (GET /tasks/:id/diff)
+
+struct StructuredDiff: Codable, Sendable {
+    let base: String
+    let files: [DiffFile]
+    let stats: DiffStats
+}
+
+struct DiffFile: Codable, Identifiable, Hashable, Sendable {
+    let path: String
+    let oldPath: String?
+    let status: String // added | deleted | modified | renamed
+    let binary: Bool
+    let additions: Int
+    let deletions: Int
+    let hunks: [DiffHunk]
+
+    var id: String { path }
+    var fileName: String { (path as NSString).lastPathComponent }
+}
+
+struct DiffHunk: Codable, Hashable, Sendable {
+    let header: String
+    let lines: [DiffLine]
+}
+
+struct DiffLine: Codable, Hashable, Sendable {
+    let type: LineType
+    let oldLine: Int?
+    let newLine: Int?
+    let text: String
+
+    enum LineType: String, Codable, Sendable {
+        case context, add, del
+    }
+}
+
+// MARK: - Live events (WebSocket)
+
+/// One event from /ws: `{ "type": "...", "data": {...} }`.
+enum ServerEvent: Sendable {
+    case messageCreated(ChatMessage)
+    case taskUpdated(AgentTask)
+    case taskProgress(TaskProgress)
+    case other
+
+    struct TaskProgress: Codable, Sendable {
+        let taskId: String
+        let repoId: String
+        let agent: String
+        let text: String
+        let at: Double
+    }
+
+    /// Decodes in two steps: first just `type`, then `data` as the matching type.
+    static func decode(_ data: Data) -> ServerEvent? {
+        struct Head: Decodable { let type: String }
+        struct Body<T: Decodable>: Decodable { let data: T }
+        let decoder = JSONDecoder()
+        guard let head = try? decoder.decode(Head.self, from: data) else { return nil }
+        switch head.type {
+        case "message.created":
+            return (try? decoder.decode(Body<ChatMessage>.self, from: data)).map { .messageCreated($0.data) }
+        case "task.updated":
+            return (try? decoder.decode(Body<AgentTask>.self, from: data)).map { .taskUpdated($0.data) }
+        case "task.progress":
+            return (try? decoder.decode(Body<TaskProgress>.self, from: data)).map { .taskProgress($0.data) }
+        default:
+            return .other
+        }
+    }
+}

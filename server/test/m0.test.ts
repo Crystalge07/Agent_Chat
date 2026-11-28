@@ -9,12 +9,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { createApp } from "../src/app.js";
-import { ConfigError, loadConfig, type Config, type RepoConfig } from "../src/config.js";
+import { makeHarness } from "./harness.js";
+import { ConfigError, loadConfig, type RepoConfig } from "../src/config.js";
 import { openDatabase } from "../src/db/index.js";
 import { syncRepos } from "../src/db/repos.js";
 
-const TOKEN = "test-token-0123456789abcdef";
+import { TOKEN } from "./harness.js";
 
 const REPOS: RepoConfig[] = [
   {
@@ -38,17 +38,8 @@ const REPOS: RepoConfig[] = [
 
 /** A fresh app backed by an in-memory database, so tests don't share state. */
 function makeApp(repos: RepoConfig[] = REPOS) {
-  const config: Config = {
-    port: 0,
-    host: "127.0.0.1",
-    authToken: TOKEN,
-    dbPath: ":memory:",
-    reposConfigPath: "(test)",
-    repos,
-  };
-  const db = openDatabase(":memory:");
-  syncRepos(db, repos);
-  return { app: createApp(db, config), db };
+  const h = makeHarness(repos);
+  return { app: h.app, db: h.db };
 }
 
 describe("auth", () => {
@@ -86,8 +77,8 @@ describe("GET /repos", () => {
     const res = await makeApp().app.request("/repos", auth);
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), [
-      { id: "hope-drone", displayName: "Hope Drone", defaultBranch: "main", defaultAgent: "claude", status: "idle", lastMessage: null },
-      { id: "sandbox", displayName: "Sandbox", defaultBranch: "main", defaultAgent: "claude", status: "idle", lastMessage: null },
+      { id: "hope-drone", displayName: "Hope Drone", defaultBranch: "main", defaultAgent: "claude", status: "idle", lastMessage: null, statusTask: null },
+      { id: "sandbox", displayName: "Sandbox", defaultBranch: "main", defaultAgent: "claude", status: "idle", lastMessage: null, statusTask: null },
     ]);
   });
 
@@ -107,10 +98,10 @@ describe("GET /repos", () => {
     const { db } = makeApp();
     // Simulate a restart where repos.json now only lists "sandbox".
     syncRepos(db, [REPOS[1]!]);
-    const app = createApp(db, { port: 0, host: "", authToken: TOKEN, dbPath: "", reposConfigPath: "", repos: [REPOS[1]!] });
+    const app = makeHarness([REPOS[1]!], db).app;
     const body = (await (await app.request("/repos", auth)).json()) as Array<{ id: string }>;
     assert.deepEqual(body.map((r) => r.id), ["sandbox"]);
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM repos").get().n, 2);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM repos").get() as { n: number }).n, 2);
   });
 });
 
@@ -122,7 +113,7 @@ describe("migrations", () => {
     const db = openDatabase(dbPath); // second open must not re-run migration 1
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all();
     assert.deepEqual(tables.map((t) => (t as { name: string }).name), ["messages", "repos", "sessions", "tasks"]);
-    assert.equal(db.pragma("user_version", { simple: true }), 1);
+    assert.equal(db.pragma("user_version", { simple: true }), 2);
     db.close();
   });
 });

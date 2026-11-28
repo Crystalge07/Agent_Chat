@@ -9,7 +9,7 @@ import type { RepoConfig } from "../config.js";
 import type { Db } from "./index.js";
 
 /** The status dot on the conversation list (PRD 4.1). */
-export type RepoStatus = "idle" | "running" | "waiting_on_user" | "in_review" | "error";
+export type RepoStatus = "idle" | "running" | "waiting_on_user" | "conflicted" | "in_review" | "error";
 
 /** What GET /repos returns for each repo. This is the API shape the iOS app decodes. */
 export interface RepoSummary {
@@ -20,7 +20,14 @@ export interface RepoSummary {
   status: RepoStatus;
   // The latest chat bubble, for the preview line under the repo name.
   lastMessage: { author: string; text: string; createdAt: number } | null;
+  // The task that decides the status dot, so the list can say
+  // "Running · 6m" or open it directly. Null when idle.
+  statusTask: { id: string; title: string; status: string; activeAgent: string | null; startedAt: number | null } | null;
 }
+
+// Which task "wins" the repo's status dot when several are active. Things
+// that need me come first, then work in progress, then things to review.
+const STATUS_PRIORITY: RepoStatus[] = ["waiting_on_user", "conflicted", "error", "running", "in_review"];
 
 /**
  * Inserts new repos and updates changed ones. Repos removed from repos.json
@@ -75,7 +82,7 @@ export function listRepos(db: Db, activeIds: string[]): RepoSummary[] {
            m.author AS last_author, m.text AS last_text, m.created_at AS last_created_at
     FROM repos r
     LEFT JOIN messages m ON m.id = (
-      SELECT id FROM messages WHERE repo_id = r.id ORDER BY created_at DESC LIMIT 1
+      SELECT id FROM messages WHERE repo_id = r.id AND kind != 'progress' ORDER BY created_at DESC LIMIT 1
     )
     WHERE r.id = ?
   `);
@@ -83,20 +90,43 @@ export function listRepos(db: Db, activeIds: string[]): RepoSummary[] {
   const summaries: RepoSummary[] = [];
   for (const id of activeIds) {
     const row = getRepo.get(id) as RepoRow | undefined;
-    if (row) summaries.push(toSummary(row));
+    if (row) summaries.push(toSummary(row, pickStatusTask(db, id)));
   }
   return summaries;
 }
 
-function toSummary(row: RepoRow): RepoSummary {
+interface StatusTaskRow {
+  id: string;
+  title: string;
+  status: string;
+  active_agent: string | null;
+  started_at: number | null;
+}
+
+/** The highest-priority active task in a repo, or null if nothing is going on. */
+function pickStatusTask(db: Db, repoId: string): StatusTaskRow | null {
+  const rows = db
+    .prepare(
+      `SELECT id, title, status, active_agent, started_at FROM tasks
+       WHERE repo_id = ? AND status IN ('waiting_on_user','conflicted','error','running','queued','in_review')
+       ORDER BY updated_at DESC`,
+    )
+    .all(repoId) as StatusTaskRow[];
+  // A queued task counts as "running" for the dot: work is on its way.
+  const rank = (s: string) => STATUS_PRIORITY.indexOf((s === "queued" ? "running" : s) as RepoStatus);
+  return rows.sort((a, b) => rank(a.status) - rank(b.status))[0] ?? null;
+}
+
+function toSummary(row: RepoRow, task: StatusTaskRow | null): RepoSummary {
   return {
     id: row.id,
     displayName: row.display_name,
     defaultBranch: row.default_branch,
     defaultAgent: row.default_agent,
-    // M0: nothing runs yet, so every repo is idle. M1 derives this from the
-    // repo's tasks (any running → "running", etc.).
-    status: "idle",
+    status: task ? ((task.status === "queued" ? "running" : task.status) as RepoStatus) : "idle",
+    statusTask: task
+      ? { id: task.id, title: task.title, status: task.status, activeAgent: task.active_agent, startedAt: task.started_at }
+      : null,
     lastMessage:
       row.last_text !== null && row.last_author !== null && row.last_created_at !== null
         ? { author: row.last_author, text: row.last_text, createdAt: row.last_created_at }

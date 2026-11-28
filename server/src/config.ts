@@ -21,7 +21,7 @@ export interface RepoConfig {
   path: string; // absolute path to the main checkout on this machine
   remote: string; // git remote URL (used for PRs from M3 on)
   defaultBranch: string; // usually "main"; PRs target this branch
-  defaultAgent: string; // who gets a message with no @mention
+  defaultAgent: AgentName; // who gets a message with no @mention
   testCommand?: string; // optional; agents are told to run it (M1+)
 }
 
@@ -32,11 +32,26 @@ export interface Config {
   dbPath: string; // absolute
   reposConfigPath: string; // absolute
   repos: RepoConfig[];
+  worktreesDir: string; // absolute; each task gets <worktreesDir>/<repoId>/<taskId>
+  logsDir: string; // absolute; logs/<taskId>.log, read by `npm run watch`
+  githubToken: string | null; // null = no PRs (tasks stop at "in_review" with a local diff)
+  githubWebhookSecret: string | null; // null = webhook endpoint disabled (laptop mode polls)
+  prPollSeconds: number;
+  maxConcurrentRuns: number;
+  progressThrottleSeconds: number;
+  ntfy: { url: string; topic: string } | null; // null = notifications off
+  demoTerminals: boolean;
+  demoTerminalAutocloseSeconds: number;
+  // Optional: which Claude Code login the agent uses. Only needed if you keep
+  // several Claude configs on this machine (CLAUDE_CONFIG_DIR).
+  claudeConfigDir: string | null;
+  cursorBin: string; // Cursor CLI binary name ("agent" per Cursor's docs)
+  codexBin: string;
 }
 
-// The agents the server knows about. Only "claude" gets an adapter in M1;
-// cursor/codex arrive in M5, but they're valid config values already.
-const KNOWN_AGENTS = ["claude", "cursor", "codex"];
+// The agents the server knows about (each has an adapter in src/agents/).
+export const KNOWN_AGENTS = ["claude", "cursor", "codex"] as const;
+export type AgentName = (typeof KNOWN_AGENTS)[number];
 
 // Repo ids end up in URLs and (later) branch/worktree names, so keep them
 // boring: lowercase letters, digits and dashes.
@@ -81,7 +96,43 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dbPath: path.resolve(baseDir, env.DB_PATH ?? "./data/agentchat.db"),
     reposConfigPath,
     repos: loadRepos(reposConfigPath),
+    worktreesDir: path.resolve(baseDir, env.WORKTREES_DIR ?? "../.worktrees"),
+    logsDir: path.resolve(baseDir, env.LOGS_DIR ?? "../logs"),
+    githubToken: optionalSecret(env.GITHUB_TOKEN),
+    githubWebhookSecret: optionalSecret(env.GITHUB_WEBHOOK_SECRET),
+    prPollSeconds: positiveInt(env, "PR_POLL_SECONDS", 180),
+    maxConcurrentRuns: positiveInt(env, "MAX_CONCURRENT_RUNS", 3),
+    progressThrottleSeconds: positiveInt(env, "PROGRESS_THROTTLE_SECONDS", 15),
+    ntfy: optionalSecret(env.NTFY_TOPIC)
+      ? { url: (env.NTFY_URL ?? "https://ntfy.sh").replace(/\/$/, ""), topic: env.NTFY_TOPIC!.trim() }
+      : null,
+    // Demo terminals use macOS's Terminal app, so they're forced off elsewhere.
+    demoTerminals: env.DEMO_TERMINALS === "true" && process.platform === "darwin",
+    demoTerminalAutocloseSeconds: nonNegativeInt(env, "DEMO_TERMINAL_AUTOCLOSE_SECONDS", 0),
+    claudeConfigDir: env.CLAUDE_CONFIG_DIR?.trim() || null,
+    cursorBin: env.CURSOR_BIN?.trim() || "agent",
+    codexBin: env.CODEX_BIN?.trim() || "codex",
   };
+}
+
+/** Empty or still the "replace-me" placeholder → treat as not configured. */
+function optionalSecret(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed && trimmed !== PLACEHOLDER_TOKEN ? trimmed : null;
+}
+
+function positiveInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const n = nonNegativeInt(env, name, fallback);
+  if (n === 0) throw new ConfigError(`${name} must be at least 1`);
+  return n;
+}
+
+function nonNegativeInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0) throw new ConfigError(`${name} must be a whole number, got "${raw}"`);
+  return n;
 }
 
 function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
@@ -158,14 +209,14 @@ function validateRepo(entry: unknown, where: string): RepoConfig {
   if (!path.isAbsolute(repoPath)) {
     throw new ConfigError(`${where}.path must be an absolute path, got "${repoPath}"`);
   }
-  // Agreed for M0: a missing checkout is only a warning, so you can bring the
-  // server up before cloning everything. From M1 on (when tasks create
-  // worktrees from this path) it becomes a hard error at task time.
+  // A missing checkout is only a warning, so you can bring the server up
+  // before cloning everything. Starting a task on that repo fails with a
+  // clear error instead (see tasks/manager.ts).
   if (!existsSync(repoPath)) {
     console.warn(`[config] warning: repo "${id}" path does not exist yet: ${repoPath}`);
   }
 
-  const defaultAgent = str("defaultAgent", false) ?? "claude";
+  const defaultAgent = (str("defaultAgent", false) ?? "claude") as AgentName;
   if (!KNOWN_AGENTS.includes(defaultAgent)) {
     throw new ConfigError(`${where}.defaultAgent must be one of ${KNOWN_AGENTS.join(", ")}`);
   }

@@ -9,9 +9,23 @@ import { Hono } from "hono";
 import { requireBearerToken } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/index.js";
+import type { Store } from "./db/store.js";
 import { repoRoutes } from "./routes/repos.js";
+import { taskRoutes } from "./routes/tasks.js";
+import { webhookRoutes } from "./routes/webhooks.js";
+import { TaskError, type TaskManager } from "./tasks/manager.js";
+import type { PrWatcher } from "./tasks/prWatcher.js";
+import { websocketHandler } from "./ws.js";
 
-export function createApp(db: Db, config: Config): Hono {
+export interface AppDeps {
+  db: Db;
+  config: Config;
+  store: Store;
+  manager: TaskManager;
+  watcher: PrWatcher | null;
+}
+
+export function createApp({ db, config, store, manager, watcher }: AppDeps): Hono {
   const app = new Hono();
 
   // Public: a liveness check so you can confirm the server is up (from the
@@ -20,21 +34,30 @@ export function createApp(db: Db, config: Config): Hono {
   // sees it.
   app.get("/health", (c) => c.json({ ok: true }));
 
+  // Also public, but verified by GitHub's HMAC signature instead (see the file).
+  app.route("/webhooks", webhookRoutes(config.githubWebhookSecret, watcher));
+
   // Everything registered after this line requires the bearer token.
   // "*" means "every path".
   app.use("*", requireBearerToken(config.authToken));
 
-  app.route("/repos", repoRoutes(db, config));
+  app.get("/ws", websocketHandler());
+  app.route("/repos", repoRoutes(db, config, store, manager));
+  app.route("/tasks", taskRoutes(store, manager));
+
+  // "Stop all" in the app's settings.
+  app.post("/stop-all", async (c) => c.json({ stopped: await manager.stopAll() }));
 
   // Unknown paths get JSON instead of Hono's default plain-text 404, so the
   // app can always decode error responses the same way.
   app.notFound((c) => c.json({ error: "not_found" }, 404));
 
-  // Crashes inside a route: log the details here and send the client a
-  // generic message (no stack traces over the network).
+  // Expected failures (TaskError) carry their own status + a message the app
+  // can show as-is. Anything else is a bug: log it, send a generic 500.
   app.onError((err, c) => {
+    if (err instanceof TaskError) return c.json({ error: "task_error", message: err.message }, err.status);
     console.error("[http] unhandled error:", err);
-    return c.json({ error: "internal_error" }, 500);
+    return c.json({ error: "internal_error", message: "Something went wrong on the server." }, 500);
   });
 
   return app;

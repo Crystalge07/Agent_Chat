@@ -1,14 +1,23 @@
-// index.ts: the entry point. Wires config → database → HTTP app → server.
+// index.ts: the entry point. Wires config → database → services → HTTP server.
 //
 // Run it with `npm run dev` (auto-restarts when you save a file) or
 // `npm run build && npm start` (compiled JS). Both load server/.env via
 // Node's built-in `--env-file` flag, so we don't need the dotenv package.
 
 import { serve } from "@hono/node-server";
+import { WebSocketServer } from "ws";
+import { createAgents } from "./agents/index.js";
 import { createApp } from "./app.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { openDatabase } from "./db/index.js";
 import { syncRepos } from "./db/repos.js";
+import { Store } from "./db/store.js";
+import { DemoTerminals } from "./demo.js";
+import { GitHub } from "./github.js";
+import { NoopNotifier, NtfyNotifier } from "./notifier.js";
+import { TaskLog } from "./taskLog.js";
+import { TaskManager } from "./tasks/manager.js";
+import { PrWatcher } from "./tasks/prWatcher.js";
 
 function main(): void {
   const config = loadConfig();
@@ -17,25 +26,51 @@ function main(): void {
   syncRepos(db, config.repos);
   console.log(`[db] ${config.dbPath} · ${config.repos.length} repo(s): ${config.repos.map((r) => r.id).join(", ")}`);
 
-  const app = createApp(db, config);
+  const store = new Store(db);
+  const github = config.githubToken ? new GitHub(config.githubToken) : null;
+  const manager = new TaskManager({
+    config,
+    store,
+    agents: createAgents(config),
+    notifier: config.ntfy ? new NtfyNotifier(config.ntfy.url, config.ntfy.topic) : new NoopNotifier(),
+    github,
+    log: new TaskLog(config.logsDir),
+    demo: config.demoTerminals ? new DemoTerminals(process.cwd(), config.demoTerminalAutocloseSeconds) : null,
+  });
+  manager.recoverAfterRestart();
+
+  const watcher = github ? new PrWatcher(config, store, github, manager) : null;
+  watcher?.start();
+
+  const app = createApp({ db, config, store, manager, watcher });
 
   // `serve` adapts Hono (built on the web-standard Request/Response API) to
-  // Node's own http server.
-  const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
+  // Node's own http server. The `ws` WebSocketServer in "noServer" mode lets
+  // the adapter hand it upgrade requests for /ws.
+  const wss = new WebSocketServer({ noServer: true });
+  const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host, websocket: { server: wss } }, (info) => {
     console.log(`[http] listening on http://${info.address}:${info.port}`);
+    console.log(
+      `[features] PRs: ${github ? "on" : "off (no GITHUB_TOKEN)"} · ntfy: ${config.ntfy ? "on" : "off"} · demo terminals: ${config.demoTerminals ? "on" : "off"} · max runs: ${config.maxConcurrentRuns}`,
+    );
   });
 
-  // Ctrl+C (SIGINT) or `kill` (SIGTERM): stop taking requests, then close
-  // the database so SQLite's write-ahead log is cleanly flushed to the file.
-  const shutdown = (signal: string) => {
+  // Ctrl+C (SIGINT) or `kill` (SIGTERM): stop agents, stop taking requests,
+  // then close the database so SQLite's write-ahead log is flushed cleanly.
+  const shutdown = async (signal: string) => {
     console.log(`[server] ${signal} received, shutting down`);
+    watcher?.stop();
+    await manager.stopAll();
+    wss.close();
     server.close(() => {
       db.close();
       process.exit(0);
     });
+    // Don't hang forever on an open connection.
+    setTimeout(() => process.exit(0), 3000).unref();
   };
-  process.on("SIGINT", () => shutdown("SIGINT"));
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
 try {

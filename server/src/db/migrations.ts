@@ -78,6 +78,15 @@ const MIGRATIONS: string[] = [
   CREATE INDEX tasks_by_repo    ON tasks (repo_id, updated_at);
   CREATE INDEX sessions_by_task ON sessions (task_id);
   `,
+
+  // --- 2: task fields the run loop needs beyond the PRD table ---
+  `
+  ALTER TABLE tasks ADD COLUMN summary      TEXT;     -- agent's latest result summary
+  ALTER TABLE tasks ADD COLUMN tests_status TEXT;     -- passed | failed | not_run
+  ALTER TABLE tasks ADD COLUMN stats        TEXT;     -- JSON { filesChanged, additions, deletions }
+  ALTER TABLE tasks ADD COLUMN error        TEXT;     -- last error message, when status = error
+  ALTER TABLE tasks ADD COLUMN started_at   INTEGER;  -- when the current run started ("Running · 6m")
+  `,
 ];
 
 /** Runs every migration this database hasn't run yet. Safe to call on every startup. */
