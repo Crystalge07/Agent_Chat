@@ -2,9 +2,16 @@
 //  TaskLogView.swift
 //  AgentChatMac
 //
-//  A live, terminal-style view of one task (PRD 4.11 "demo mode"), drawn
-//  natively: my prompt, each agent step, commands in bold, edit previews in
-//  green/red, questions highlighted, and the result with its PR link.
+//  A live view of one task (PRD 4.11 "demo mode"), styled like the iPhone
+//  chat (DESIGN.md 4.2) instead of a terminal:
+//
+//    - my prompt and answers: blue bubbles on the right
+//    - the agent's steps: quiet grey lines (commands in mono, edit previews
+//      in green/red), like the iPhone's "Activity" log
+//    - a question: grey bubble + "Needs you"
+//    - the result: grey card with summary, stats and the PR link
+//    - while the agent works: the three-dot typing bubble
+//
 //  View-only: closing the window never stops the agent.
 //
 
@@ -14,59 +21,72 @@ import SwiftUI
 struct TaskLogView: View {
     let reader: TaskLogReader
     let title: String
-    let subtitle: String
+    let repoName: String
+    let agent: String? // "claude", for the avatar
+    let agentName: String // "Claude"
 
     @State private var followTail = true
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            RowSeparator()
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
                         if reader.entries.isEmpty {
                             Text(reader.fileExists ? "Waiting for the first step…" : "Waiting for \(reader.fileURL.lastPathComponent)…")
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 20)
                         }
                         ForEach(reader.entries) { entry in
-                            LogRow(entry: entry).id(entry.id)
+                            ChatRow(entry: entry, agent: agent, agentName: agentName).id(entry.id)
+                        }
+                        if !reader.isFinished, !reader.entries.isEmpty {
+                            TypingBubble(agent: agent).padding(.top, 4)
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled) // copy commands/output out of the window
-                    .padding(12)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(Color(nsColor: .textBackgroundColor))
+                .background(Theme.chatBackground)
                 .onChange(of: reader.entries.count) {
-                    // Stick to the newest line, like a terminal, unless turned off.
-                    if followTail { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) } }
+                    // Stick to the newest message, like Messages, unless turned off.
+                    if followTail { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
                 }
                 .onAppear { proxy.scrollTo("end", anchor: .bottom) }
             }
-            Divider()
+            RowSeparator()
             footer
         }
-        .frame(minWidth: 520, minHeight: 320)
+        .frame(minWidth: 520, minHeight: 360)
         .onAppear { reader.start() }
         .onDisappear { reader.stop() }
     }
 
+    /// Like the iPhone chat's nav bar: avatar in the middle, repo name under
+    /// it, then the task in small grey text.
     private var header: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer()
-            if !reader.isFinished, !reader.entries.isEmpty {
-                ProgressView().controlSize(.small)
-            }
+        VStack(spacing: 3) {
+            Avatar(initials: Avatar.agentInitials(agent), size: 34)
+            Text(repoName).font(.system(size: 12, weight: .semibold))
+            Text("\(agentName) · \(title)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 40)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        // The title bar is transparent with content under it; leave room for
+        // the traffic-light buttons above the avatar.
+        .padding(.top, 30)
+        .padding(.bottom, 10)
+        .background(.bar) // the same translucent material as an iOS nav bar
     }
 
     private var footer: some View {
@@ -75,93 +95,145 @@ struct TaskLogView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
+            Text("Follow").font(.caption).foregroundStyle(.secondary)
             Toggle("Follow", isOn: $followTail)
-                .toggleStyle(.checkbox)
-                .font(.caption)
+                .toggleStyle(.switch)
+                .tint(Theme.accent) // our blue when on, like the iPhone app
+                .labelsHidden()
+                .controlSize(.mini)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 }
 
-/// One log line, styled by its type (the same scheme as `npm run watch`).
-private struct LogRow: View {
+// MARK: - One log entry, as a chat row
+
+private struct ChatRow: View {
     let entry: LogEntry
+    let agent: String?
+    let agentName: String
 
     var body: some View {
         switch entry.type {
-        case "prompt":
-            (Text("you ❯ ").bold().foregroundColor(.accentColor) + Text(entry.text ?? ""))
-                .padding(.top, 8)
+        case "prompt", "answer":
+            MyBubble(text: entry.text ?? "").padding(.top, 8)
         case "progress":
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    AgentLabel(agent: entry.agent)
-                    progressText
-                }
-                if let detail = entry.detail { EditPreview(text: detail) }
-            }
+            ActivityLine(text: entry.text ?? "", detail: entry.detail)
         case "question":
-            (Text("? waiting on you: ").bold() + Text(entry.text ?? ""))
-                .foregroundColor(.orange)
-                .padding(.top, 6)
-        case "answer":
-            (Text("you ❯ ").bold().foregroundColor(.accentColor) + Text(entry.text ?? ""))
+            AgentBubble(agent: entry.agent ?? agent) {
+                Text(entry.text ?? "").font(Theme.bubbleText)
+                StatusLine(text: "Needs you", color: Theme.statusNeedsYou)
+            }
+            .padding(.top, 8)
         case "result":
-            VStack(alignment: .leading, spacing: 3) {
-                Text("✔ \(AgentLabel.name(entry.agent)) finished").bold().foregroundColor(.green)
-                if let text = entry.text { Text(text) }
-                if let stats = entry.stats { Text(stats).foregroundStyle(.secondary) }
+            AgentBubble(agent: entry.agent ?? agent) {
+                Text("\(agentName) finished").font(.system(size: 14, weight: .semibold))
+                if let text = entry.text { Text(text).font(Theme.bubbleText) }
+                StatusLine(text: resultStatus, color: Theme.statusReady)
                 if let link = entry.prUrl.flatMap(URL.init(string:)) {
-                    Link(link.absoluteString, destination: link)
+                    // The action row under a result card (DESIGN.md 4.2), split by a hairline.
+                    RowSeparator().padding(.horizontal, -13)
+                    Link("Open Pull Request", destination: link)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.link)
+                        .frame(maxWidth: .infinity)
                 }
             }
             .padding(.top, 8)
-        case "status":
-            Text("— \(entry.status ?? "") —").foregroundStyle(.secondary)
-        case "system":
-            Text("! \(entry.text ?? "")").foregroundColor(.orange)
         case "error":
-            Text("✖ \(entry.text ?? "")").bold().foregroundColor(.red)
+            AgentBubble(agent: entry.agent ?? agent) {
+                Text(entry.text ?? "Something went wrong").font(Theme.bubbleText).foregroundStyle(.red)
+            }
+            .padding(.top, 8)
+        case "status", "system":
+            // Centered grey text, like the iPhone's "Today 8:24 PM" separators.
+            Text(centerText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
         default:
             EmptyView()
         }
     }
 
-    /// Commands ("$ pytest -q") in bold; other steps dimmed.
-    private var progressText: some View {
-        let text = entry.text ?? ""
-        return Group {
-            if text.hasPrefix("$ ") { Text(text).bold() } else { Text(text).foregroundStyle(.secondary) }
+    private var resultStatus: String {
+        // "Ready for review · 3 files +42 −7"
+        ["Ready for review", entry.stats].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var centerText: String {
+        if entry.type == "status" {
+            return (entry.status ?? "").replacingOccurrences(of: "_", with: " ").capitalized
         }
+        return entry.text ?? ""
     }
 }
 
-/// The agent's name in its own color (Claude purple, Cursor teal, Codex green),
-/// so parallel task windows are easy to tell apart.
-private struct AgentLabel: View {
-    let agent: String?
+/// My message: blue bubble on the right, white text (max ~75% wide).
+private struct MyBubble: View {
+    let text: String
 
     var body: some View {
-        Text(Self.name(agent)).bold().foregroundColor(Self.color(agent))
-    }
-
-    static func name(_ agent: String?) -> String {
-        guard let agent, let first = agent.first else { return "agent" }
-        return first.lowercased() + agent.dropFirst()
-    }
-
-    static func color(_ agent: String?) -> Color {
-        switch agent {
-        case "claude": .purple
-        case "cursor": .teal
-        case "codex": .green
-        default: .blue
+        HStack {
+            Spacer(minLength: 80) // keeps the bubble from spanning the whole window
+            Text(text)
+                .font(Theme.bubbleText)
+                .foregroundStyle(.white)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 13)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous))
         }
     }
 }
 
-/// A few lines of "- old / + new" under an edit step.
+/// An agent message: small avatar + grey bubble on the left.
+/// Generic over `Content` so each kind (question, result, error) fills it differently.
+private struct AgentBubble<Content: View>: View {
+    let agent: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Avatar(initials: Avatar.agentInitials(agent), size: Theme.avatarBubble)
+            VStack(alignment: .leading, spacing: 6) { content }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 13)
+                .background(Theme.receivedBubble, in: RoundedRectangle(cornerRadius: Theme.bubbleRadius, style: .continuous))
+            Spacer(minLength: 60)
+        }
+    }
+}
+
+/// One agent step, quiet and grey: "$ pytest -q" in mono, other steps in
+/// small text, with a few lines of -/+ edit preview under edits.
+private struct ActivityLine: View {
+    let text: String
+    let detail: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: text.hasPrefix("$ ") ? "terminal" : "circle.fill")
+                    .font(.system(size: text.hasPrefix("$ ") ? 10 : 4))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 12)
+                if text.hasPrefix("$ ") {
+                    Text(text.dropFirst(2)).font(Theme.code).foregroundStyle(.primary)
+                } else {
+                    Text(text).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if let detail { EditPreview(text: detail).padding(.leading, 18) }
+        }
+        // Lines up with the text in agent bubbles (avatar + gap).
+        .padding(.leading, Theme.avatarBubble + 8)
+    }
+}
+
+/// A few lines of "- old / + new" under an edit step, in the iOS diff colors.
 private struct EditPreview: View {
     let text: String
 
@@ -169,9 +241,38 @@ private struct EditPreview: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
                 Text(String(line))
-                    .foregroundColor(line.hasPrefix("+") ? .green : line.hasPrefix("-") ? .red : .secondary)
+                    .font(Theme.code)
+                    .foregroundStyle(line.hasPrefix("+") ? Theme.diffAddedText : line.hasPrefix("-") ? Theme.diffRemovedText : Color.secondary)
             }
         }
-        .padding(.leading, 24)
+    }
+}
+
+/// The iMessage "typing…" bubble: three grey dots pulsing in turn.
+private struct TypingBubble: View {
+    let agent: String?
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Avatar(initials: Avatar.agentInitials(agent), size: Theme.avatarBubble)
+            // TimelineView redraws on a schedule (here ~6x a second), which
+            // drives the pulse without any timers or state of our own.
+            TimelineView(.periodic(from: .now, by: 0.18)) { context in
+                let step = Int(context.date.timeIntervalSinceReferenceDate / 0.18) % 3
+                HStack(spacing: 4) {
+                    ForEach(0..<3) { index in
+                        Circle()
+                            .fill(Color.secondary)
+                            .opacity(index == step ? 0.9 : 0.35)
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                .padding(.vertical, 11)
+                .padding(.horizontal, 14)
+                .background(Theme.receivedBubble, in: Capsule())
+            }
+            Spacer()
+        }
+        .accessibilityLabel("Agent is working")
     }
 }

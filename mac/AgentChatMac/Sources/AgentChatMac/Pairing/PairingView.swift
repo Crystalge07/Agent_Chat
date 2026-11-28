@@ -28,7 +28,12 @@ struct PairingView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text("Connect your iPhone").font(.title2.bold())
+            VStack(spacing: 4) {
+                Text("Connect your iPhone").font(.system(size: 24, weight: .bold))
+                Text("Point the iPhone Camera at the code, then tap the AgentChat banner.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
 
             if let config, let token = config.authToken {
                 Picker("Phone reaches this Mac at", selection: $selected) {
@@ -49,30 +54,37 @@ struct PairingView: View {
                             .accessibilityLabel("Pairing QR code")
                     }
                     if !revealed {
-                        Button("Show code") { revealed = true }
-                            .controlSize(.large)
+                        Button("Show Code") { revealed = true }
+                            .buttonStyle(.pill(.filled))
                             .keyboardShortcut(.defaultAction)
                     }
                 }
-                .padding(12)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                .padding(14)
+                // Always white, even in dark mode: phone cameras read dark-on-light QR codes best.
+                .background(Color.white, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
 
-                Text(url).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                Text(url).font(Theme.code).foregroundStyle(.secondary).textSelection(.enabled)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Open the iPhone Camera and point it at the code, then tap the AgentChat banner.", systemImage: "camera")
-                    Label("The code includes your server token. Anyone who scans it can use your agents.", systemImage: "lock")
+                Card {
+                    Label("The code includes your server token. Anyone who scans it can use your agents.", systemImage: "lock.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(12)
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: 420, alignment: .leading)
+                .frame(maxWidth: 420)
             } else {
-                Text("Set AUTH_TOKEN in server/.env first. The phone needs it to connect.")
-                    .foregroundStyle(.secondary)
+                Card {
+                    Text("Set AUTH_TOKEN in server/.env first. The phone needs it to connect.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(14)
+                }
             }
         }
         .padding(24)
-        .frame(minWidth: 480)
+        .padding(.top, 16) // room for the traffic lights (transparent title bar)
+        .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.groupedBackground)
         .onAppear {
             addresses = NetworkAddress.current()
             if selected.isEmpty { selected = addresses.first?.host ?? "localhost" }

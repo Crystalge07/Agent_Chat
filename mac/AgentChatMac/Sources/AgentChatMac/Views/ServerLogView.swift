@@ -26,16 +26,17 @@ struct ServerLogView: View {
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(Theme.code)
                     .textSelection(.enabled)
                     .padding(12)
+                    .padding(.top, 24) // room for the traffic lights (transparent title bar)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(Color(nsColor: .textBackgroundColor))
+                .background(Theme.chatBackground)
                 .onChange(of: controller.logLines.count) { proxy.scrollTo("end", anchor: .bottom) }
                 .onAppear { proxy.scrollTo("end", anchor: .bottom) }
             }
-            Divider()
+            RowSeparator()
             HStack {
                 Text(statusText).font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -43,10 +44,11 @@ struct ServerLogView: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(controller.logLines.joined(separator: "\n"), forType: .string)
                 }
-                .controlSize(.small)
+                .buttonStyle(.pill(.tinted))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
+            .background(.bar)
         }
         .frame(minWidth: 520, minHeight: 260)
     }
@@ -69,8 +71,8 @@ struct ServerLogView: View {
 
     /// Light highlighting for the server's own log prefixes.
     private func color(for line: String) -> Color {
-        if line.contains("error") || line.contains("Error") || line.hasPrefix("[config]") { return .red }
-        if line.contains("warning") { return .orange }
+        if line.contains("error") || line.contains("Error") || line.hasPrefix("[config]") { return Theme.diffRemovedText }
+        if line.contains("warning") { return Theme.statusNeedsYou }
         if line.hasPrefix("[http]") || line.hasPrefix("[claude]") || line.hasPrefix("[features]") { return .primary }
         return .secondary
     }

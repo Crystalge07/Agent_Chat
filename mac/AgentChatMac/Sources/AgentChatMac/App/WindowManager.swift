@@ -26,7 +26,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         }
         let repo = repoName ?? task.repoId
         let reader = TaskLogReader(taskId: task.id, logsDir: logsDir)
-        let view = TaskLogView(reader: reader, title: task.title, subtitle: "\(repo) · \(task.agentName) · \(task.id)")
+        let view = TaskLogView(reader: reader, title: task.title, repoName: repo, agent: task.activeAgent, agentName: task.agentName)
         let window = makeWindow(title: "\(repo) · \(task.agentName) · \(task.title)", size: NSSize(width: 640, height: 460), content: view)
         // Cascade: each new task window is offset from the last, so parallel
         // tasks don't stack exactly on top of each other.
@@ -75,6 +75,14 @@ final class WindowManager: NSObject, NSWindowDelegate {
             defer: false
         )
         window.title = title
+        // iPhone-app look: no grey macOS title bar strip. The title bar turns
+        // transparent and the SwiftUI content runs underneath it, so each
+        // window's own background (grey grouped, or white chat) fills the
+        // whole window. The title stays set for Mission Control / the Window menu.
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true // drag from any empty spot, since there's no title bar strip
         window.contentView = NSHostingView(rootView: content)
         // We keep our own reference (the dictionaries); don't let AppKit free it
         // on close too, or we'd hold a dangling window.
