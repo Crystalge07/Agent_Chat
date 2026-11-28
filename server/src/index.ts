@@ -6,6 +6,7 @@
 
 import { serve } from "@hono/node-server";
 import { WebSocketServer } from "ws";
+import { describeClaudeAuth } from "./agents/claudeEnv.js";
 import { createAgents } from "./agents/index.js";
 import { createApp } from "./app.js";
 import { ConfigError, loadConfig } from "./config.js";
@@ -50,6 +51,9 @@ function main(): void {
   const wss = new WebSocketServer({ noServer: true });
   const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host, websocket: { server: wss } }, (info) => {
     console.log(`[http] listening on http://${info.address}:${info.port}`);
+    console.log(
+      `[claude] auth: ${describeClaudeAuth(config)}`,
+    );
     console.log(
       `[features] PRs: ${github ? "on" : "off (no GITHUB_TOKEN)"} · ntfy: ${config.ntfy ? "on" : "off"} · demo terminals: ${config.demoTerminals ? "on" : "off"} · max runs: ${config.maxConcurrentRuns}`,
     );

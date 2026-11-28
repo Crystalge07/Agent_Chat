@@ -10,6 +10,7 @@
 
 import { query, type CanUseTool, type PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { Config } from "../config.js";
+import { buildClaudeEnv } from "./claudeEnv.js";
 import { EDIT_TOOLS, HARMLESS_TOOLS, isApproval, isInside, isSafeCommand, READ_TOOLS, toolPath } from "./permissions.js";
 import type { AgentAdapter, AgentEvent, RunOptions } from "./types.js";
 
@@ -44,11 +45,8 @@ export class ClaudeAdapter implements AgentAdapter {
         // the safe list.
         settingSources: ["project"],
         systemPrompt: { type: "preset", preset: "claude_code" },
-        env: {
-          ...process.env,
-          GIT_EDITOR: "true", // lets `git rebase --continue` run without opening an editor
-          ...(this.config.claudeConfigDir ? { CLAUDE_CONFIG_DIR: this.config.claudeConfigDir } : {}),
-        },
+        // process.env minus anything that would hijack the login (see claudeEnv.ts).
+        env: buildClaudeEnv(this.config),
       },
     });
 
@@ -68,11 +66,7 @@ export class ClaudeAdapter implements AgentAdapter {
             }
           }
         } else if (message.type === "result") {
-          if (message.subtype === "success") {
-            yield { type: "done", summary: message.result, sessionId };
-          } else {
-            yield { type: "error", message: `Claude stopped: ${message.subtype.replace(/_/g, " ")}` };
-          }
+          yield resultToEvent(message, sessionId);
           return;
         }
       }
@@ -127,6 +121,25 @@ export class ClaudeAdapter implements AgentAdapter {
     // { "<question text>": "<answer>" } in the tool's input.
     return { behavior: "allow", updatedInput: { ...input, answers } };
   }
+}
+
+/**
+ * Maps the SDK's final `result` message to done/error.
+ *
+ * Careful: a failed turn can still have subtype "success". Per the SDK's
+ * types, `is_error: true` means `result` holds the *error text* (e.g.
+ * "Failed to authenticate: OAuth session expired…"). Treating that as done
+ * made the server commit and open a PR after a run that never started.
+ */
+export function resultToEvent(
+  message: { subtype: string; is_error: boolean; result?: string },
+  sessionId: string | undefined,
+): AgentEvent {
+  if (message.subtype === "success" && !message.is_error) {
+    return { type: "done", summary: message.result ?? "", sessionId };
+  }
+  const detail = message.result?.trim() || message.subtype.replace(/_/g, " ");
+  return { type: "error", message: `Claude failed: ${detail}` };
 }
 
 /** Turns a tool call into a one-line progress update ("Editing flight.py"). */

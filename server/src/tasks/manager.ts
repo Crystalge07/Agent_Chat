@@ -329,7 +329,11 @@ export class TaskManager {
         this.markStopped(task.id);
         return;
       }
-      await this.finishRun(task.id, repo, req.agent, finalSummary ?? "");
+      // Only a run that explicitly reported "done" gets committed/pushed/PR'd.
+      // If the stream just ended (crash, killed process), that's an error:
+      // never ship whatever happens to be sitting in the worktree.
+      if (finalSummary === null) throw new Error(`${adapter.displayName} stopped without reporting a result.`);
+      await this.finishRun(task.id, repo, req.agent, finalSummary);
     } catch (err) {
       if (controller.signal.aborted) {
         this.markStopped(task.id);

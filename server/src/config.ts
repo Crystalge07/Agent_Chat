@@ -109,10 +109,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // Demo terminals use macOS's Terminal app, so they're forced off elsewhere.
     demoTerminals: env.DEMO_TERMINALS === "true" && process.platform === "darwin",
     demoTerminalAutocloseSeconds: nonNegativeInt(env, "DEMO_TERMINAL_AUTOCLOSE_SECONDS", 0),
-    claudeConfigDir: env.CLAUDE_CONFIG_DIR?.trim() || null,
+    claudeConfigDir: parseClaudeConfigDir(env.CLAUDE_CONFIG_DIR),
     cursorBin: env.CURSOR_BIN?.trim() || "agent",
     codexBin: env.CODEX_BIN?.trim() || "codex",
   };
+}
+
+/**
+ * CLAUDE_CONFIG_DIR: unset or empty → null (use the default ~/.claude login).
+ * It must be absolute: a relative (or empty!) path is resolved against the
+ * agent's working directory, i.e. the task's worktree. The Claude CLI would
+ * then write its config, caches and session transcripts *into the repo*,
+ * and the server would commit them.
+ */
+function parseClaudeConfigDir(raw: string | undefined): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  const expanded = value.startsWith("~/") ? path.join(process.env.HOME ?? "", value.slice(2)) : value;
+  if (!path.isAbsolute(expanded)) {
+    throw new ConfigError(`CLAUDE_CONFIG_DIR must be an absolute path (or empty), got "${value}"`);
+  }
+  return expanded;
 }
 
 /** Empty or still the "replace-me" placeholder → treat as not configured. */
