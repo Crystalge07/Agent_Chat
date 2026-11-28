@@ -1,0 +1,22 @@
+{
+  // TypeScript settings for the server.
+  // "NodeNext" makes TS follow Node's real ESM rules, which means relative
+  // imports must include the ".js" extension (e.g. import "./config.js") even
+  // though the source file is ".ts". TS maps it back to the .ts file for you.
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    // Makes array/object index access return `T | undefined`, so we're forced
+    // to handle "what if it's missing" (e.g. a missing env var or config key).
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": ["node"]
+  },
+  "include": ["src"]
+}

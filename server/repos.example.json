@@ -1,0 +1,20 @@
+[
+  {
+    "id": "hope-drone",
+    "displayName": "Hope Drone",
+    "path": "/Users/YOU/code/hope-drone",
+    "remote": "git@github.com:YOUR_GITHUB_USERNAME/hope-drone.git",
+    "defaultBranch": "main",
+    "defaultAgent": "claude",
+    "testCommand": "pytest -q"
+  },
+  {
+    "id": "agentchat-sandbox",
+    "displayName": "Sandbox",
+    "path": "/Users/YOU/code/agentchat-sandbox",
+    "remote": "git@github.com:YOUR_GITHUB_USERNAME/agentchat-sandbox.git",
+    "defaultBranch": "main",
+    "defaultAgent": "claude",
+    "testCommand": "npm test"
+  }
+]

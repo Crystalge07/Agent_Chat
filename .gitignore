@@ -1,0 +1,21 @@
+# secrets
+.env
+server/.env
+server/repos.json
+
+# server
+node_modules/
+dist/
+server/data/
+logs/*
+!logs/.gitkeep
+.worktrees/
+
+# Xcode
+ios/**/xcuserdata/
+ios/**/DerivedData/
+*.xcuserstate
+.build/
+
+# macOS
+.DS_Store

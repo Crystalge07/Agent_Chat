@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iMessage style · Chat</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: {{t.bg}}; font-family: -apple-system, 'SF Pro Text', Inter, system-ui, sans-serif; color: {{t.label}}; display: flex; flex-direction: column; overflow: hidden">
+  <div style="padding: 50px 8px 8px; background: {{t.bar}}; border-bottom: 0.5px solid {{t.sep}}; display: flex; align-items: flex-start; justify-content: space-between">
+    <a href="Main.dc.html" aria-label="Back to Agents, 2 unread" style="display: flex; align-items: center; gap: 2px; text-decoration: none; color: {{t.link}}; padding: 12px 4px; width: 70px">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+      <span style="background: {{t.link}}; color: {{t.onLink}}; font-size: 13px; font-weight: 600; border-radius: 10px; padding: 1px 7px">2</span>
+    </a>
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 4px">
+      <div style="display: flex; align-items: flex-end; height: 44px">
+        <div style="width: 30px; height: 30px; border-radius: 15px; background: linear-gradient(180deg, #6E7179, #54575E); color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; border: 2px solid {{t.bar}}">Cu</div>
+        <div style="width: 40px; height: 40px; border-radius: 20px; background: linear-gradient(180deg, #6E7179, #54575E); color: #FFFFFF; font-size: 16px; font-weight: 600; display: flex; align-items: center; justify-content: center; border: 2px solid {{t.bar}}; margin: 0 -10px; position: relative">C</div>
+        <div style="width: 30px; height: 30px; border-radius: 15px; background: linear-gradient(180deg, #6E7179, #54575E); color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; border: 2px solid {{t.bar}}">Cx</div>
+      </div>
+      <span style="display: flex; align-items: center; gap: 2px; font-size: 12px; color: {{t.label}}">Hope Drone
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color: {{t.sec}}"><path d="m9 18 6-6-6-6"/></svg>
+      </span>
+    </div>
+    <div style="width: 70px; display: flex; justify-content: flex-end">
+      <button aria-label="Call your agents" style="background: none; border: none; color: {{t.link}}; padding: 12px 8px; cursor: pointer; display: flex">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="m16 10 6-3v10l-6-3"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div style="flex: 1; display: flex; flex-direction: column; padding: 10px 14px; overflow: hidden">
+    <span style="align-self: center; font-size: 11px; color: {{t.sec}}; padding-bottom: 10px"><strong style="font-weight: 600">Today</strong> 8:24 PM</span>
+
+    <div style="align-self: flex-end; max-width: 75%; background: #0A6CFF; color: #FFFFFF; padding: 7px 13px; border-radius: 18px; font-size: 17px; line-height: 22px"><strong style="font-weight: 600">@Claude</strong> fix the takeoff altitude bug in flight.py</div>
+
+    <span style="font-size: 11px; color: {{t.sec}}; padding: 12px 0 2px 46px">Claude</span>
+    <div style="display: flex; gap: 8px; align-items: flex-end">
+      <div style="width: 28px; height: 28px; border-radius: 14px; background: linear-gradient(180deg, #6E7179, #54575E); color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px; flex: none">C</div>
+      <div style="max-width: 78%; background: {{t.fill}}; border-radius: 18px; overflow: hidden; display: flex; flex-direction: column">
+        <div style="padding: 9px 13px 10px; display: flex; flex-direction: column; gap: 6px">
+          <span style="font-size: 17px; line-height: 22px">Fixed it. The target altitude wasn't clamped, so anything above the max kept climbing.</span>
+          <div style="display: flex; flex-direction: column; gap: 3px; font-size: 14px; color: {{t.sec}}">
+            <sc-for list="{{steps}}" as="s" hint-placeholder-count="3">
+              <span style="display: flex; gap: 6px; align-items: center">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>{{s}}
+              </span>
+            </sc-for>
+          </div>
+          <span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: {{t.sec}}"><span style="width: 7px; height: 7px; border-radius: 4px; background: {{t.ready}}"></span>Ready for review · 3 files</span>
+        </div>
+        <div style="display: flex; border-top: 0.5px solid {{t.sep}}">
+          <a href="imsg-diff.dc.html" style="flex: 1; text-align: center; text-decoration: none; color: {{t.link}}; font-size: 16px; padding: 11px 0; border-right: 0.5px solid {{t.sep}}">View Diff</a>
+          <button style="flex: 1; border: none; background: none; color: {{t.link}}; font: inherit; font-size: 16px; font-weight: 600; padding: 11px 0; cursor: pointer">Approve</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="align-self: flex-end; max-width: 75%; background: #0A6CFF; color: #FFFFFF; padding: 7px 13px; border-radius: 18px; font-size: 17px; line-height: 22px; margin-top: 14px"><strong style="font-weight: 600">@Cursor</strong> add tests for when GPS drops mid-takeoff</div>
+    <span style="align-self: flex-end; font-size: 11px; color: {{t.sec}}; padding: 3px 4px 0"><strong style="font-weight: 600">Read</strong> 8:25 PM</span>
+
+    <span style="font-size: 11px; color: {{t.sec}}; padding: 8px 0 2px 46px">Cursor</span>
+    <div style="display: flex; gap: 8px; align-items: flex-end">
+      <div style="width: 28px; height: 28px; border-radius: 14px; background: linear-gradient(180deg, #6E7179, #54575E); color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 11px; flex: none">Cu</div>
+      <div style="position: relative">
+        <div style="background: {{t.fill}}; border-radius: 18px; padding: 12px 14px; display: flex; gap: 4px" aria-label="Cursor is working">
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: {{t.dot1}}"></span>
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: {{t.dot2}}"></span>
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: {{t.dot3}}"></span>
+        </div>
+        <div style="position: absolute; left: -3px; bottom: -2px; width: 10px; height: 10px; border-radius: 5px; background: {{t.fill}}"></div>
+        <div style="position: absolute; left: -8px; bottom: -7px; width: 5px; height: 5px; border-radius: 3px; background: {{t.fill}}"></div>
+      </div>
+    </div>
+  </div>
+
+  <div style="padding: 6px 10px 32px; display: flex; flex-direction: column; gap: 8px; background: {{t.bg}}">
+    <div style="display: flex; gap: 6px; padding-left: 46px">
+      <sc-for list="{{agents}}" as="a" hint-placeholder-count="3">
+        <button style="display: flex; align-items: center; gap: 6px; border: 0.5px solid {{t.sep}}; background: {{t.chip}}; border-radius: 999px; padding: 5px 10px 5px 5px; font: inherit; cursor: pointer; color: {{t.label}}">
+          <span style="width: 22px; height: 22px; border-radius: 11px; background: linear-gradient(180deg, #6E7179, #54575E); color: #FFFFFF; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{a.initial}}</span>
+          <span style="font-size: 14px; font-weight: 500">{{a.name}}</span>
+        </button>
+      </sc-for>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <button aria-label="Apps" style="width: 36px; height: 36px; border-radius: 18px; border: none; background: {{t.chip}}; color: {{t.sec}}; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <label style="flex: 1; display: flex; align-items: center; border: 1px solid {{t.sep}}; border-radius: 18px; padding: 4px 4px 4px 13px; gap: 6px; min-height: 36px; box-sizing: border-box">
+        <input value="@C" aria-label="Message Hope Drone" placeholder="iMessage" style="flex: 1; border: none; outline: none; font: inherit; font-size: 17px; color: {{t.label}}; background: transparent; min-width: 0">
+        <button aria-label="Send" style="width: 28px; height: 28px; border-radius: 14px; border: none; background: #0A6CFF; color: #FFFFFF; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+        </button>
+      </label>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const dark = this.props.dark ?? false;
+    // iOS-style system colors per mode; received bubbles use the grey fill
+    const t = dark
+      ? { bg: '#000000', bar: '#161618', label: '#FFFFFF', sec: '#98989F', sep: '#3A3A3C', fill: '#26262A', chip: '#1C1C1E', link: '#3B8CFF', onLink: '#000000', ready: '#5FBF7C', dot1: '#8E8E93', dot2: '#6C6C70', dot3: '#4A4A4E' }
+      : { bg: '#FFFFFF', bar: '#F9F9F9', label: '#000000', sec: '#6C6C70', sep: '#C6C6C8', fill: '#E9E9EB', chip: '#F2F2F7', link: '#0A6CFF', onLink: '#FFFFFF', ready: '#4FA36B', dot1: '#8E8E93', dot2: '#AEAEB2', dot3: '#C7C7CC' };
+    return {
+      t,
+      steps: ['Clamped target altitude in takeoff()', 'Added a climb tolerance', '24 tests passing'],
+      agents: [
+        { name: 'Claude', initial: 'C' },
+        { name: 'Cursor', initial: 'Cu' },
+        { name: 'Codex', initial: 'Cx' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

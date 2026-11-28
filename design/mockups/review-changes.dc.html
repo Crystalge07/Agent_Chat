@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iMessage style · Diff review</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: {{t.grouped}}; font-family: -apple-system, 'SF Pro Text', Inter, system-ui, sans-serif; color: {{t.label}}; display: flex; flex-direction: column; overflow: hidden">
+  <div style="padding: 54px 16px 10px; display: flex; align-items: center; justify-content: space-between">
+    <a href="imsg-chat.dc.html" style="text-decoration: none; color: {{t.link}}; font-size: 17px; padding: 8px 0; width: 70px">Close</a>
+    <span style="font-size: 17px; font-weight: 600">Review Changes</span>
+    <div style="width: 70px"></div>
+  </div>
+
+  <div style="padding: 6px 16px 0; display: flex; flex-direction: column; gap: 14px">
+    <div style="background: {{t.cell}}; border-radius: 12px; padding: 12px 14px; display: flex; gap: 12px; align-items: flex-start">
+      <div style="width: 36px; height: 36px; border-radius: 18px; background: linear-gradient(180deg, #6E7179, #54575E); color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 14px; flex: none">C</div>
+      <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
+        <span style="font-size: 17px; font-weight: 600">Fix takeoff altitude bug</span>
+        <span style="font-size: 15px; color: {{t.sec}}; line-height: 20px">Clamps the target altitude, adds a climb tolerance, and hovers if GPS drops.</span>
+        <span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: {{t.sec}}; padding-top: 3px"><span style="width: 7px; height: 7px; border-radius: 4px; background: {{t.ready}}"></span>Tests passing · +42 −7</span>
+      </div>
+    </div>
+
+    <div role="tablist" aria-label="Changed files" style="display: flex; background: {{t.segBg}}; border-radius: 9px; padding: 2px">
+      <sc-for list="{{files}}" as="f" hint-placeholder-count="3">
+        <button role="tab" style="flex: 1; border: none; font: inherit; font-size: 13px; font-weight: {{f.weight}}; padding: 6px 4px; border-radius: 7px; background: {{f.bg}}; color: {{t.label}}; cursor: pointer; box-shadow: {{f.shadow}}; white-space: nowrap">{{f.name}}</button>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="flex: 1; margin: 14px 16px 0; background: {{t.cell}}; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column">
+    <div style="padding: 9px 12px; color: {{t.sec}}; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; border-bottom: 0.5px solid {{t.sep}}">@@ -41,8 +41,12 @@ def takeoff()</div>
+    <sc-for list="{{lines}}" as="l" hint-placeholder-count="12">
+      <div style="display: flex; background: {{l.bg}}; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; line-height: 22px">
+        <span style="width: 34px; flex: none; text-align: right; padding-right: 8px; color: {{t.sec}}; box-sizing: border-box">{{l.n}}</span>
+        <span style="width: 14px; flex: none; color: {{l.fg}}">{{l.sign}}</span>
+        <span style="white-space: pre; color: {{l.fg}}; overflow: hidden">{{l.code}}</span>
+      </div>
+    </sc-for>
+  </div>
+
+  <div style="padding: 14px 16px 30px; display: flex; flex-direction: column; gap: 6px">
+    <button style="border: none; background: #0A6CFF; color: #FFFFFF; font: inherit; font-size: 17px; font-weight: 600; padding: 14px 0; border-radius: 14px; cursor: pointer">Approve &amp; Open PR</button>
+    <a href="imsg-chat.dc.html" style="text-align: center; text-decoration: none; background: {{t.tint}}; color: {{t.link}}; font-size: 17px; font-weight: 600; padding: 13px 0; border-radius: 14px">Keep Going</a>
+    <button style="border: none; background: none; color: {{t.red}}; font: inherit; font-size: 17px; padding: 10px 0; cursor: pointer">Reject Changes</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const dark = this.props.dark ?? false;
+    // grouped-list look like an iOS sheet; diff tints stay soft in both modes
+    const t = dark
+      ? { grouped: '#000000', cell: '#1C1C1E', label: '#FFFFFF', sec: '#98989F', sep: '#38383A', link: '#3B8CFF', tint: '#0F2747', red: '#FF6961', ready: '#5FBF7C', segBg: '#1C1C1E', segOn: '#636366' }
+      : { grouped: '#F2F2F7', cell: '#FFFFFF', label: '#000000', sec: '#6C6C70', sep: '#C6C6C8', link: '#0A6CFF', tint: '#E3EEFF', red: '#D70015', ready: '#4FA36B', segBg: '#E3E3E8', segOn: '#FFFFFF' };
+    const look = dark
+      ? { c: { bg: 'transparent', fg: '#C7C7CC', sign: ' ' }, a: { bg: '#12301C', fg: '#A3E4B5', sign: '+' }, d: { bg: '#3A1618', fg: '#F4AFAF', sign: '−' } }
+      : { c: { bg: 'transparent', fg: '#3A3A3C', sign: ' ' }, a: { bg: '#E7F5EC', fg: '#1D5A33', sign: '+' }, d: { bg: '#FCEDED', fg: '#8A1F1F', sign: '−' } };
+    const raw = [
+      ['c', 41, 'def takeoff(self, target_alt):'],
+      ['c', 42, '    self.arm()'],
+      ['d', 43, '    alt = target_alt'],
+      ['a', 43, '    # clamp so a bad command can’t'],
+      ['a', 44, '    # send it to 400m'],
+      ['a', 45, '    alt = clamp(target_alt, MIN, MAX)'],
+      ['c', 46, '    self.mode = "TAKEOFF"'],
+      ['d', 47, '    while self.alt < alt:'],
+      ['a', 47, '    while self.alt < alt - TOL:'],
+      ['c', 48, '        self.climb(CLIMB_RATE)'],
+      ['a', 49, '        if self.gps_lost():'],
+      ['a', 50, '            return self.hover()'],
+      ['c', 51, '    self.hold(alt)']
+    ];
+    // the selected segment gets the raised "on" look, like UISegmentedControl
+    const seg = (on) => ({ bg: on ? t.segOn : 'transparent', weight: on ? 600 : 500, shadow: on ? '0 1px 3px rgba(0,0,0,0.15)' : 'none' });
+    return {
+      t,
+      files: [
+        { name: 'flight.py', ...seg(true) },
+        { name: 'pid.py', ...seg(false) },
+        { name: 'test_takeoff.py', ...seg(false) }
+      ],
+      lines: raw.map(([k, n, code]) => ({ n, code, ...look[k] }))
+    };
+  }
+}
+</script>
+</body>
+</html>

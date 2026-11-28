@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iMessage style · Conversations</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: {{t.bg}}; font-family: -apple-system, 'SF Pro Text', Inter, system-ui, sans-serif; color: {{t.label}}; display: flex; flex-direction: column; overflow: hidden">
+  <div style="padding: 56px 16px 8px; display: flex; flex-direction: column; gap: 6px">
+    <div style="display: flex; justify-content: space-between; align-items: center">
+      <button style="background: none; border: none; padding: 10px 0; font: inherit; font-size: 17px; color: {{t.link}}; cursor: pointer">Edit</button>
+      <button aria-label="New task" style="background: none; border: none; padding: 10px 0 10px 10px; color: {{t.link}}; cursor: pointer; display: flex">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6"/><path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L12 14.8 8 16l1.2-4Z"/></svg>
+      </button>
+    </div>
+    <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: 0.2px">Agents</h1>
+    <label style="display: flex; align-items: center; gap: 6px; background: {{t.search}}; border-radius: 10px; padding: 8px 8px; color: {{t.sec}}; margin-top: 4px">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input placeholder="Search" aria-label="Search repos" style="border: none; background: transparent; font: inherit; font-size: 17px; outline: none; width: 100%; color: {{t.label}}">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+    </label>
+  </div>
+  <div style="display: flex; flex-direction: column; padding-top: 6px">
+    <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+      <a href="imsg-chat.dc.html" style="display: flex; align-items: center; text-decoration: none; color: {{t.label}}; padding-left: 6px">
+        <div style="width: 16px; flex: none; display: flex; justify-content: center">
+          <sc-if value="{{r.unread}}" hint-placeholder-val="{{ true }}">
+            <div style="width: 10px; height: 10px; border-radius: 5px; background: #0A6CFF"></div>
+          </sc-if>
+        </div>
+        <div style="width: 52px; height: 52px; border-radius: 26px; background: linear-gradient(180deg, #6E7179, #54575E); color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 20px; flex: none; margin: 10px 12px 10px 4px">{{r.initials}}</div>
+        <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; border-bottom: 0.5px solid {{t.sep}}; padding: 10px 16px 11px 0; align-self: stretch; justify-content: center">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+            <span style="font-size: 17px; font-weight: 600">{{r.name}}</span>
+            <span style="display: flex; align-items: center; gap: 4px; font-size: 15px; color: {{t.sec}}; flex: none">{{r.time}}
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </span>
+          </div>
+          <span style="font-size: 15px; color: {{t.sec}}; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">{{r.preview}}</span>
+          <sc-if value="{{r.hasStatus}}" hint-placeholder-val="{{ true }}">
+            <span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: {{t.sec}}; padding-top: 3px">
+              <span style="width: 7px; height: 7px; border-radius: 4px; background: {{r.dot}}; flex: none"></span>{{r.status}}
+            </span>
+          </sc-if>
+        </div>
+      </a>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const dark = this.props.dark ?? false;
+    // iOS-style system colors for each mode
+    const t = dark
+      ? { bg: '#000000', label: '#FFFFFF', sec: '#98989F', sep: '#38383A', search: '#1C1C1E', link: '#3B8CFF' }
+      : { bg: '#FFFFFF', label: '#000000', sec: '#6C6C70', sep: '#C6C6C8', search: '#EEEEEF', link: '#0A6CFF' };
+    // status dots stay small and muted so the list reads calm
+    const dot = dark
+      ? { ready: '#5FBF7C', needs: '#E0AB4E', running: '#6E9BF0' }
+      : { ready: '#4FA36B', needs: '#D49A3A', running: '#5B8BE0' };
+    return {
+      t,
+      rows: [
+        { name: 'Hope Drone', initials: 'HD', unread: true, hasStatus: true, dot: dot.ready, status: 'Ready for review', preview: 'Claude: Fixed the takeoff altitude clamp. All 24 tests pass.', time: '8:31 PM' },
+        { name: 'agentwhy', initials: 'AW', unread: true, hasStatus: true, dot: dot.needs, status: 'Needs you', preview: 'Cursor: Should I mock the git calls or spin up a temp repo for the bisect tests?', time: '8:12 PM' },
+        { name: 'Intercept Scanner', initials: 'IS', unread: false, hasStatus: true, dot: dot.running, status: 'Running · 6m', preview: 'Codex: Running the compliance rule tests…', time: '8:05 PM' },
+        { name: 'Watchtower', initials: 'WT', unread: false, hasStatus: false, dot: '', status: '', preview: 'Claude: Opened PR #142, alert routing for InterceptOS.', time: 'Yesterday' },
+        { name: 'Portfolio Site', initials: 'PS', unread: false, hasStatus: false, dot: '', status: '', preview: 'You: @Claude add AgentChat to the projects section', time: 'Sunday' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

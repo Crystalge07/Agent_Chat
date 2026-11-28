@@ -1,0 +1,6 @@
+#!/bin/sh
+# Strip any AI co-author / attribution lines so Claude is never listed as a
+# co-author or contributor on this repo. Runs on every commit.
+msg_file="$1"
+grep -viE '^(co-authored-by:.*(claude|anthropic)|.*generated with \[?claude code)' "$msg_file" > "$msg_file.tmp"
+mv "$msg_file.tmp" "$msg_file"
