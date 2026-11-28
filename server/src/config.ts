@@ -88,10 +88,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     port: parsePort(env.PORT ?? "3000"),
-    // 0.0.0.0 = listen on every network interface, so the phone can reach the
-    // laptop over Wi-Fi or Tailscale. Set HOST to your Tailscale IP to make
-    // the server reachable *only* over Tailscale (PRD section 9).
-    host: env.HOST ?? "0.0.0.0",
+    // "::" = every interface, IPv6 *and* IPv4 (Node makes an IPv6 socket
+    // dual-stack, so IPv4 clients arrive as ::ffff:a.b.c.d). That covers
+    // Wi-Fi, Tailscale, and IPv6-only networks like an iPhone hotspot, where
+    // the phone reaches the Mac as http://<name>.local:3000.
+    // "0.0.0.0" would be IPv4 only. Set HOST to your Tailscale IP to make the
+    // server reachable *only* over Tailscale (PRD section 9).
+    host: env.HOST?.trim() || "::",
     authToken,
     dbPath: path.resolve(baseDir, env.DB_PATH ?? "./data/agentchat.db"),
     reposConfigPath,

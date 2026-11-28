@@ -130,7 +130,7 @@ describe("config", () => {
     const file = writeRepos([{ id: "sandbox", path: "/tmp/sandbox", remote: "git@x:y.git" }]);
     const config = loadConfig({ AUTH_TOKEN: TOKEN, REPOS_CONFIG: file, PORT: "4000" });
     assert.equal(config.port, 4000);
-    assert.equal(config.host, "0.0.0.0");
+    assert.equal(config.host, "::");
     assert.deepEqual(config.repos[0], {
       id: "sandbox", displayName: "sandbox", path: "/tmp/sandbox", remote: "git@x:y.git",
       defaultBranch: "main", defaultAgent: "claude", testCommand: undefined,

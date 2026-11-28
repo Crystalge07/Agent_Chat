@@ -50,7 +50,9 @@ function main(): void {
   // the adapter hand it upgrade requests for /ws.
   const wss = new WebSocketServer({ noServer: true });
   const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host, websocket: { server: wss } }, (info) => {
-    console.log(`[http] listening on http://${info.address}:${info.port}`);
+    // IPv6 addresses need brackets in URLs: http://[::]:3000, not http://:::3000.
+    const address = info.family === "IPv6" ? `[${info.address}]` : info.address;
+    console.log(`[http] listening on http://${address}:${info.port}${info.address === "::" ? " (IPv4 + IPv6)" : ""}`);
     console.log(
       `[claude] auth: ${describeClaudeAuth(config)}`,
     );
