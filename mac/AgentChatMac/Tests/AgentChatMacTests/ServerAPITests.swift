@@ -118,6 +118,6 @@ struct ServerAPITests {
 
 extension TaskInfo {
     static func fixture(status: String = "running", activeAgent: String? = "claude") -> TaskInfo {
-        TaskInfo(id: "t_1", repoId: "hope-drone", title: "Fix it", status: status, activeAgent: activeAgent)
+        TaskInfo(id: "t_1", repoId: "hope-drone", title: "Fix it", status: status, activeAgent: activeAgent, startedAt: 1_764_360_000_000)
     }
 }
